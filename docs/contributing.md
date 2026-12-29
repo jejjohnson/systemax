@@ -13,7 +13,7 @@ Every issue carries exactly one `type:*`, one or more `area:*`, at most one `lay
 | **Type** | `type:epic`, `type:feature`, `type:design`, `type:refactor`, `type:chore`, `type:docs`, `type:bug`, `type:research` |
 | **Kind** | `docs:fix`, `docs:tutorial`, `research:survey`, `research:experiment` — the second label on a docs or research issue |
 | **Area** | `area:engineering`, `area:testing`, `area:docs`, `area:code` — extend per project (e.g. `area:algorithmic`, `area:integration`) |
-| **Layer** | `layer:0-primitives`, `layer:1-components`, `layer:2-models` — only if the project has a formal layer stack |
+| **Layer** | `layer:0-primitives`, `layer:1-components`, `layer:2-models` (rules, core, systems) |
 | **Wave** | `wave:0`, `wave:1`, `wave:2`, … — release-scoped phases (add `wave:N-<slug>` variants for descriptive labels) |
 | **Priority** | `priority:p0` (blocker), `priority:p1` (high), `priority:p2` (normal) |
 
@@ -101,7 +101,7 @@ Example prompts:
 
 ## Drafting a wave backlog
 
-For large planning exercises (new wave, new release, large refactor), draft the whole backlog as one markdown file **before** opening GitHub issues. A template lives at [`docs/templates/wave-backlog.md`](https://github.com/jejjohnson/pypackage_template/blob/main/docs/templates/wave-backlog.md).
+For large planning exercises (new wave, new release, large refactor), draft the whole backlog as one markdown file **before** opening GitHub issues. A template lives at [`docs/templates/wave-backlog.md`](https://github.com/jejjohnson/systemax/blob/main/docs/templates/wave-backlog.md).
 
 Why:
 

@@ -1,13 +1,13 @@
 [project]
-name = "mypackage"
-version = "0.1.7"
-description = "My short description for my project."
+name = "systemax"
+version = "0.0.0"
+description = "Small models of systems, built from shared rules, in JAX."
 authors = [
     {name="J. Emmanuel Johnson", email="jemanjohnson34@gmail.com"},
 ]
 license = { file = "LICENSE" }
 readme = "README.md"
-keywords = []
+keywords = ["jax", "equinox", "dynamical systems", "compartment models", "stocks and flows"]
 requires-python = ">=3.12"
 classifiers = [
     "Topic :: Scientific/Engineering",
@@ -19,18 +19,27 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "Development Status :: 2 - Pre-Alpha",
 ]
-dependencies = []
+dependencies = [
+    "jax>=0.10.2",
+    "jaxlib>=0.10.2",
+    "jaxtyping>=0.3.9",
+    "equinox>=0.13.8",
+    "diffrax>=0.7.2",
+    # Frozen and constrained parameters, unwrapped before a rate reads them.
+    "paramax>=0.0.5",
+]
 
 [project.urls]
-Repository = "https://github.com/jejjohnson/mypackage"
-
-[project.scripts]
-mypackage = "mypackage.cli:main"
+Repository = "https://github.com/jejjohnson/systemax"
 
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
     "pytest-cov>=7.1.0",
+    # The runtime checker behind jaxtyping's import hook in tests/conftest.py.
+    "beartype>=0.22",
+    # A root finder for the known size of an epidemic.
+    "scipy>=1.16",
     "pre-commit>=4.7.0",
     "poethepoet>=0.49.0",
     "cyclopts>=5.3.3",
@@ -70,7 +79,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/mypackage"]
+packages = ["src/systemax"]
 
 [tool.ruff]
 target-version = "py312"
@@ -78,7 +87,8 @@ line-length = 88
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
-ignore = ["E402", "E721", "E731", "E741"]
+# F722: jaxtyping dimension strings are not forward annotations.
+ignore = ["E402", "E721", "E731", "E741", "F722"]
 # Docstrings and comments carry Unicode maths (eman-style-math, "Maths
 # notation" in .claude/rules/maths.md), so the maths glyphs that look like ASCII are allowed.
 allowed-confusables = ["−", "×", "∗", "∣", "α", "γ", "ι", "ν", "ο", "ρ", "σ", "υ"]
@@ -100,10 +110,10 @@ docstring-code-line-length = 72
 python-version = "3.12"
 
 [tool.pytest.ini_options]
-# `src/mypackage` is a testpath so that --doctest-modules collects the
+# `src/systemax` is a testpath so that --doctest-modules collects the
 # ``Examples:`` blocks in every Google-style docstring. They are executable
 # documentation: if an example in the docs goes stale, CI fails.
-testpaths = ["tests", "src/mypackage"]
+testpaths = ["tests", "src/systemax"]
 # Test tiers (see "Test tiers" in .claude/rules/tests.md): the same names in every repository.
 strict_markers = true
 markers = [
@@ -115,13 +125,13 @@ markers = [
 ]
 addopts = """\
     --doctest-modules \
-    --cov=src/mypackage \
+    --cov=src/systemax \
     --cov-report=term-missing \
     --cov-report=xml:coverage.xml\
 """
 
 [tool.coverage.run]
-source = ["src/mypackage"]
+source = ["src/systemax"]
 omit = ["tests/*"]
 
 [tool.coverage.report]
@@ -138,7 +148,7 @@ exclude_also = [
 #   uv run poe            # list every task with its help text
 #   uv run poe install    # first run: `uv run` syncs the dev group, so poe exists
 # Extra arguments are passed through to the underlying command, e.g.
-#   uv run poe test tests/test_stats.py -k summarize
+#   uv run poe test tests/test_flows.py -k drug
 # ---------------------------------------------------------------------------
 [tool.poe]
 # Tasks call `uv run --group …` themselves, exactly as CI does, so poe must not
@@ -149,7 +159,7 @@ envfile = { optional = ".env" }
 
 [tool.poe.env]
 # Overridable from .env or the shell.
-PKGROOT.default = "src/mypackage"
+PKGROOT.default = "src/systemax"
 TYPECHECK_EXTRA.default = "scripts"
 
 # --- Meta -------------------------------------------------------------------

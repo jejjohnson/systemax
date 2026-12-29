@@ -37,19 +37,20 @@ The same in every repository of the stack; the plugin's reviewers hold the full 
 - Style: names, typing, module layout, errors and JAX idioms match the neighbouring code; nothing a linter already reports.
 - API and boundaries: a removed or renamed public name is marked breaking; imports point down the stack; every import is declared.
 
-<!-- template-example: one bullet under each heading below shows the form; replace them with this repository's own. -->
-
 ### Commands a reviewer may run
 
 - `uv run poe check` runs lint, format, types and every test with the coverage gate; a single file runs with `uv run pytest tests/test_<module>.py -o addopts=`.
 
 ### Conventions no linter sees
 
-- Smoothers never mutate their input and return a new list (`SMOOTHERS` in `tests/test_smoothing.py`).
+- A rate is a function at the top of a module, not a lambda made in a constructor: diffrax compiles again for every new function object.
+- The grade of a rule (law, measured curve or habit) is stated where a system uses it, in the parameter's docstring, never in the rule.
+- A stock that people or matter leave to is still a stock (`over`, `gone`), so that `total` stays constant and a test can check it.
 
 ### Known traps
 
-- A fitted transform used before `fit` must raise `NotFittedError`, never return its input unchanged.
+- A constrained parameter is a paramax wrapper until it is unwrapped. `vector_field`, `diagnose` and `apply_boundary_conditions` are unwrapped by `Model`; any other method that reads `self.params` calls `paramax.unwrap` itself.
+- A constant time step above about 2 / k is unstable for a first-order loss at rate k. Check it before calling a result a property of the system.
 
 ### Do not flag
 

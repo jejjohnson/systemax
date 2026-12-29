@@ -1,127 +1,45 @@
-# mypackage
+# systemax
 
-> Descriptive statistics, smoothing filters, and composable transforms for
-> one-dimensional numeric series — with zero runtime dependencies.
+> Small models of systems, built from shared rules, in JAX.
 
-`mypackage` is the worked example that ships with this project template. It is
-small enough to read in one sitting and complete enough that every tool in the
-template has something real to chew on: `mkdocstrings` renders its docstrings,
-`ty` checks its annotations, `pytest` exercises its branches, and every
-`Examples:` block on this site is executed on each test run.
+An epidemic and a drug in the body look like different subjects. Both are amounts that move between stocks, and they share a rule: a fixed share moves per unit of time. systemax writes that rule once, as [`first_order`](xref:api#systemax.rules.first_order), and builds both models on it.
 
-:::{tip} Using this as a template
-Replace `mypackage` with your own package and delete what you don't need.
-The point of keeping a real library here is that the docs build, the API
-reference, the notebooks, and the coverage gate all start out *working* —
-so when they break, it's because of something you changed.
-:::
-
-## Installation
-
-::::{tab-set}
-:::{tab-item} uv
-
-```bash
-uv add mypackage
+```{mermaid}
+flowchart LR
+    subgraph Epidemic
+        well -- "mass_action" --> ill
+        ill -- "first_order" --> over
+    end
+    subgraph Drug
+        gut -- "first_order" --> blood
+        blood -- "first_order" --> gone
+    end
 ```
-:::
-:::{tab-item} pip
 
-```bash
-pip install mypackage
-```
-:::
-:::{tab-item} From source
-
-```bash
-git clone https://github.com/jejjohnson/pypackage_template.git
-cd pypackage_template
-uv run poe install
-```
-:::
-::::
-
-## Quickstart
+## Run one
 
 ```python
-import mypackage as mp
+import diffrax as dfx
+import jax.numpy as jnp
 
-series = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]
+from systemax.systems import Epidemic, EpidemicParams
 
-summary = mp.summarize(series)
-print(summary.mean, summary.std)  # 5.0 2.138...
-
-smoothed = mp.moving_average(series, window=3)
-pipeline = mp.chain(mp.Standardize(), mp.Clip(-2.0, 2.0))
-scaled = pipeline.fit_apply(series)
+model = Epidemic(EpidemicParams(contact=0.6, recovery=0.4, pool=300.0))
+weeks = 7.0 * jnp.arange(9)
+found = model.integrate(
+    model.start(0.01), 0.0, 56.0, 0.5, saveat=dfx.SaveAt(ts=weeks)
+)
+print(jnp.round(model.new_cases(found.ys)))
+# [24. 53. 54. 28. 11.  4.  1.  0.]
 ```
 
-Or from the shell:
-
-```bash
-echo "2 4 4 4 5 5 7 9" | mypackage summarize - --json
-```
-
-## The three layers
-
-::::{grid} 1 1 3 3
-
-:::{grid-item-card} Statistics
-:link: guide/statistics.md
-
-Batch summaries and a streaming accumulator.
-
-[`summarize`](xref:api#mypackage.summarize) ·
-[`quantile`](xref:api#mypackage.quantile) ·
-[`zscores`](xref:api#mypackage.zscores) ·
-[`RunningStats`](xref:api#mypackage.RunningStats)
-:::
-
-:::{grid-item-card} Smoothing
-:link: guide/smoothing.md
-
-Linear and non-linear filters with explicit boundary handling.
-
-[`moving_average`](xref:api#mypackage.moving_average) ·
-[`exponential_moving_average`](xref:api#mypackage.exponential_moving_average) ·
-[`median_filter`](xref:api#mypackage.median_filter)
-:::
-
-:::{grid-item-card} Transforms
-:link: guide/transforms.md
-
-A fit/apply lifecycle with structural typing.
-
-[`Standardize`](xref:api#mypackage.Standardize) ·
-[`MinMaxScale`](xref:api#mypackage.MinMaxScale) ·
-[`Clip`](xref:api#mypackage.Clip) ·
-[`Pipeline`](xref:api#mypackage.Pipeline)
-:::
-
-::::
-
-## Design rules
-
-The library follows four rules, and the test suite enforces all of them:
-
-1. **Pure where possible.** Every function returns a new list and never
-   mutates its input. Stateful objects confine their state to a `fit` step.
-2. **Validate once, at the boundary.** Public entry points coerce and check
-   their inputs through [`as_floats`](xref:api#mypackage.as_floats) and friends, so
-   internal helpers can assume well-formed data.
-3. **Fail with a typed exception.** Everything raised derives from
-   [`MypackageError`](xref:api#mypackage.MypackageError) *and* from the closest
-   standard-library exception, so `except ValueError` still works.
-4. **Structural, not nominal, typing.** [`Pipeline`](xref:api#mypackage.Pipeline)
-   accepts anything with an `apply` method — no base class, no registry.
+These are the new cases in each of eight weeks, for a pool of 300.
 
 ## Where to go next
 
 | I want to… | Start here |
 |---|---|
-| See it all in 5 minutes | [Quickstart](guide/quickstart.md) |
-| Understand the filters | [Smoothing](guide/smoothing.md) |
-| Build my own transform | [Transforms](guide/transforms.md) |
-| Use it from the shell | [CLI](guide/cli.md) |
-| Read the full API | [API reference](xref:api#mypackage) |
-| Run an executable example | [Guided tour](notebooks/tour.ipynb) |
+| See how rules, flows and systems fit together | [How it fits together](guide/how_it_fits.md) |
+| Know what the two models are worth | [The two systems](guide/two_systems.md) |
+| Add a system of my own | [Write a new system](guide/new_system.md) |
+| Look up a name | [API reference](xref:api#systemax.core) |
