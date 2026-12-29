@@ -91,7 +91,7 @@ class FlowModel(Model):
 
     Raises:
         ValidationError: If a flow is marked implicit. A
-            [`TermModel`][systemax.core.TermModel] can split its terms.
+            `TermModel` can split its terms.
     """
 
     params: Params
