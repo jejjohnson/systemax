@@ -26,9 +26,16 @@ class ValidationError(SystemaxError, ValueError):
 
     Examples:
         >>> from systemax.core import Flow
-        >>> try:
-        ...     Flow(None, None, lambda state, params: 1.0)
-        ... except ValueError as err:
-        ...     print(err)
-        'source' or 'target' must name a stock, got None for both
+        >>> Flow(
+        ...     None, None, lambda state, params: 1.0
+        ... )  # doctest: +IGNORE_EXCEPTION_DETAIL
+        Traceback (most recent call last):
+        ...
+        ValidationError: 'source' or 'target' must name a stock, got None for both
+
+        Code that knows only the standard library catches it too:
+
+        >>> from systemax import ValidationError
+        >>> issubclass(ValidationError, ValueError)
+        True
     """

@@ -7,11 +7,11 @@ from typing import Any
 import equinox as eqx
 import jax.numpy as jnp
 import paramax
-from jaxtyping import Array, ArrayLike
+from jaxtyping import Array, ArrayLike, Float, Real
 
 from systemax._src.core.flow import Flow, FlowModel
 from systemax._src.core.terms import Term
-from systemax._src.core.types import Params, State, as_parameter
+from systemax._src.core.types import Params, State, as_parameter, as_stock
 from systemax._src.rules.chemistry import arrhenius
 from systemax._src.rules.physics import exchange
 
@@ -30,8 +30,13 @@ _CRUST_SHARE = 1.0 - _OUTER_CUT**3
 
 
 def _mean_radius(inner: float, outer: float) -> float:
-    # ∫ r³ dr / ∫ r² dr
-    return 0.75 * (outer**4 - inner**4) / (outer**3 - inner**3)
+    """The mean radius of a shell between two radii, as a share of the whole."""
+    # ∫ r³ dr = (r₂⁴ − r₁⁴)/4
+    moment = (outer**4 - inner**4) / 4.0
+    # ∫ r² dr = (r₂³ − r₁³)/3
+    volume = (outer**3 - inner**3) / 3.0
+    # r̄ = ∫ r³ dr / ∫ r² dr
+    return moment / volume
 
 
 # where each zone's temperature is read; the first is the centre itself
@@ -45,13 +50,33 @@ class RoastState(State):
     Each zone's heat is its temperature times its share of the piece, in K, so
     the three add up to the average temperature of the food. ``browned`` is not
     heat and has no unit: it is the browning reaction added up over the cook.
+
+    Args:
+        centre: The heat of the innermost zone, v₁ T₁ in K.
+        middle: The heat of the zone around it, v₂ T₂ in K.
+        crust: The heat of the outer zone, v₃ T₃ in K.
+        oven: The heat the oven has gained, below zero once the food warms.
+        browned: How far the crust has browned, B.
+
+    Examples:
+        >>> import jax.numpy as jnp
+        >>> from systemax.systems import RoastState
+        >>> state = RoastState(
+        ...     centre=jnp.array(8.0),
+        ...     middle=jnp.array(110.0),
+        ...     crust=jnp.array(162.0),
+        ...     oven=jnp.array(0.0),
+        ...     browned=jnp.array(0.0),
+        ... )
+        >>> bool(state.centre + state.middle + state.crust == 280.0)
+        True
     """
 
-    centre: Array
-    middle: Array
-    crust: Array
-    oven: Array
-    browned: Array
+    centre: Float[Array, "*batch"]
+    middle: Float[Array, "*batch"]
+    crust: Float[Array, "*batch"]
+    oven: Float[Array, "*batch"]
+    browned: Float[Array, "*batch"]
 
 
 class RoastParams(Params):
@@ -69,8 +94,27 @@ class RoastParams(Params):
         oven: The temperature of the oven, in K. A setting.
         browning: The browning constant with no barrier in the way, A in 1/s. A
             measured curve, fitted to one recipe.
-        barrier: The energy that browning needs, Eₐ in J/mol. A measured curve,
+        barrier: The energy that browning needs, E_a in J/mol. A measured curve,
             fitted together with ``browning``.
+
+    Examples:
+        >>> from systemax.core import frozen
+        >>> from systemax.systems import RoastParams
+        >>> params = RoastParams(
+        ...     radius=0.05,
+        ...     spread=1.3e-7,
+        ...     transfer=6e-6,
+        ...     oven=frozen(453.15),
+        ...     browning=1.0,
+        ...     barrier=50000.0,
+        ... )
+        >>> params.radius.shape
+        ()
+
+        The oven's setting is known, so a fit must not move it:
+
+        >>> type(params.oven).__name__
+        'NonTrainable'
     """
 
     radius: Any = eqx.field(converter=as_parameter)
@@ -81,68 +125,97 @@ class RoastParams(Params):
     barrier: Any = eqx.field(converter=as_parameter)
 
 
-def _conductance(params: RoastParams, area: float, distance: float) -> Array:
-    # k = 3 α a² / (L² Δ), for a sphere of radius a L and a distance Δ L
-    return 3.0 * params.spread * area / (distance * params.radius**2)
+def _conductance(
+    params: RoastParams, area: float, distance: float
+) -> Float[Array, "*batch"]:
+    """What passes a sphere of radius a L over a distance Δ L, k in 1/s."""
+    # Δ L²
+    length = distance * params.radius**2
+    # k = 3 α a² / (Δ L²)
+    return 3.0 * params.spread * area / length
 
 
-def _crust_to_middle(state: RoastState, params: RoastParams) -> Array:
+def _crust_to_middle(state: RoastState, params: RoastParams) -> Float[Array, "*batch"]:
+    """The heat that the crust gives the middle, in K/s."""
     constant = _conductance(params, _OUTER_CUT**2, _CRUST_RADIUS - _MIDDLE_RADIUS)
-    return exchange(state.crust / _CRUST_SHARE, state.middle / _MIDDLE_SHARE, constant)
+    # T_i = (v_i T_i) / v_i
+    crust = state.crust / _CRUST_SHARE
+    middle = state.middle / _MIDDLE_SHARE
+    return exchange(crust, middle, constant)
 
 
-def _middle_to_centre(state: RoastState, params: RoastParams) -> Array:
+def _middle_to_centre(state: RoastState, params: RoastParams) -> Float[Array, "*batch"]:
+    """The heat that the middle gives the centre, in K/s."""
     constant = _conductance(params, _INNER_CUT**2, _MIDDLE_RADIUS)
-    return exchange(
-        state.middle / _MIDDLE_SHARE, state.centre / _CENTRE_SHARE, constant
-    )
+    # T_i = (v_i T_i) / v_i
+    middle = state.middle / _MIDDLE_SHARE
+    centre = state.centre / _CENTRE_SHARE
+    return exchange(middle, centre, constant)
 
 
-def _resistances(params: RoastParams) -> tuple[Array, Array]:
-    # in s/m: the air's, 1/u, and that of the outer part of the crust, Δ L / α
+def _resistances(
+    params: RoastParams,
+) -> tuple[Float[Array, "*#batch"], Float[Array, "*#batch"]]:
+    """What holds the heat back: the air, and the outer part of the crust, in s/m."""
+    # 1/u
     air = 1.0 / params.transfer
+    # Δ L/α
     food = (1.0 - _CRUST_RADIUS) * params.radius / params.spread
     return air, food
 
 
-def _oven_to_crust(state: RoastState, params: RoastParams) -> Array:
+def _oven_to_crust(state: RoastState, params: RoastParams) -> Float[Array, "*batch"]:
+    """The heat that the oven gives the crust, in K/s."""
     air, food = _resistances(params)
-    # k = 3 / (L (1/u + Δ L / α)), the two resistances in series
+    # k = 3 / (L (1/u + Δ L/α)), the two resistances in series
     constant = 3.0 / (params.radius * (air + food))
-    return exchange(params.oven, state.crust / _CRUST_SHARE, constant)
-
-
-def _surface(state: RoastState, params: RoastParams) -> Array:
-    # the temperature at which both resistances pass the same heat
-    air, food = _resistances(params)
+    # T_i = (v_i T_i) / v_i
     crust = state.crust / _CRUST_SHARE
-    return crust + (params.oven - crust) * food / (air + food)
+    return exchange(params.oven, crust, constant)
 
 
-def _browning(state: RoastState, params: RoastParams) -> Array:
-    return arrhenius(_surface(state, params), params.browning, params.barrier)
+def _surface(state: RoastState, params: RoastParams) -> Float[Array, "*batch"]:
+    """The temperature T_s at which both resistances pass the same heat, in K."""
+    air, food = _resistances(params)
+    # T_i = (v_i T_i) / v_i
+    crust = state.crust / _CRUST_SHARE
+    # T_oven − T_i
+    gap = params.oven - crust
+    # T_s = T_i + (T_oven − T_i) (Δ L/α) / (1/u + Δ L/α)
+    return crust + gap * food / (air + food)
+
+
+def _browning(state: RoastState, params: RoastParams) -> Float[Array, "*batch"]:
+    """How fast the surface browns, k(T_s) in 1/s."""
+    surface = _surface(state, params)
+    return arrhenius(surface, params.browning, params.barrier)
 
 
 class Roast(FlowModel):
     """Heat enters a round piece of food, reaches its centre, and browns its crust.
 
-    d(vᵢ Tᵢ)/dt = kᵢ₊ (Tᵢ₊₁ − Tᵢ) − kᵢ₋ (Tᵢ − Tᵢ₋₁), dB/dt = k(Tₛ)
+    d(v_i T_i)/dt = k_i (T_{i+1} − T_i) − k_{i−1} (T_i − T_{i−1}), dB/dt = k(T_s)
 
-    for three zones of temperature Tᵢ, each a share vᵢ of the piece, the oven
-    outside the last, a surface at Tₛ, and B the browning so far. The
-    stock ``oven`` counts the heat the oven has gained, so it falls below zero.
-    Time is in seconds.
+    for three zones of temperature T_i, each a share v_i of the piece, with the
+    oven outside the last and nothing inside the first (k₀ = 0), a surface at
+    T_s, and B the browning so far. k_i is the conductance between zone i and
+    the next one out, and k(T_s) the browning constant of `arrhenius`. The stock
+    ``oven`` counts the heat the oven has gained, so it falls below zero. Time is
+    in seconds.
 
     The food dries nowhere in this model, so a wet surface, which stays near
     100 °C in a real oven, gets too hot and too brown here.
 
     Args:
-        params: The numbers.
+        params: The numbers L, α, u, T_oven, A and E_a.
         flows: Three steps of heat and the browning, unless others are given.
 
     Examples:
+        The centre of a roast after no, one and two hours at 180 °C:
+
         >>> import diffrax as dfx
         >>> import jax.numpy as jnp
+        >>> from systemax.systems import Roast, RoastParams
         >>> params = RoastParams(
         ...     radius=0.05,
         ...     spread=1.3e-7,
@@ -152,12 +225,19 @@ class Roast(FlowModel):
         ...     barrier=50000.0,
         ... )
         >>> model = Roast(params)
+        >>> cold = model.start(278.15)
         >>> hours = 3600.0 * jnp.arange(3)
         >>> found = model.integrate(
-        ...     model.start(278.15), 0.0, 7200.0, 60.0, saveat=dfx.SaveAt(ts=hours)
+        ...     cold, 0.0, 7200.0, 60.0, saveat=dfx.SaveAt(ts=hours)
         ... )
-        >>> [round(value - 273.15) for value in model.centre(found.ys).tolist()]
-        [5, 65, 128]
+        >>> expected = jnp.array([278.15, 338.0, 401.0])
+        >>> bool(jnp.allclose(model.centre(found.ys), expected, atol=1.0))
+        True
+
+        The surface is hotter than the food from the first moment:
+
+        >>> bool(model.surface(cold) > model.centre(cold))
+        True
 
     References:
         Carslaw, H. S., and Jaeger, J. C. (1959). Conduction of Heat in Solids,
@@ -175,9 +255,16 @@ class Roast(FlowModel):
         + Flow(None, "browned", _browning)
     )
 
-    def start(self, temperature: ArrayLike) -> RoastState:
-        """The moment the food goes in, at one ``temperature`` throughout, in K."""
-        temperature = jnp.asarray(temperature, dtype=jnp.result_type(float))
+    def start(self, temperature: Real[ArrayLike, "*batch"]) -> RoastState:
+        """The moment the food goes in: every zone at T₀, and B = 0.
+
+        Args:
+            temperature: The temperature T₀ of the whole piece, in K.
+
+        Returns:
+            The state with the heat v_i T₀ in each zone.
+        """
+        temperature = as_stock(temperature)
         return RoastState(
             centre=_CENTRE_SHARE * temperature,
             middle=_MIDDLE_SHARE * temperature,
@@ -186,10 +273,26 @@ class Roast(FlowModel):
             browned=jnp.zeros_like(temperature),
         )
 
-    def centre(self, states: RoastState) -> Array:
-        """What is observed: the temperature a probe reads at the centre, in K."""
+    def centre(self, states: RoastState) -> Float[Array, "*batch"]:
+        """What is observed: the temperature that a probe reads at the centre.
+
+        Args:
+            states: The state of one time, or of many along the first axis.
+
+        Returns:
+            The temperature, in K.
+        """
+        # T_i = (v_i T_i) / v_i
         return states.centre / _CENTRE_SHARE
 
-    def surface(self, states: RoastState) -> Array:
-        """The temperature of the surface, in K, between the crust's and the oven's."""
-        return _surface(states, paramax.unwrap(self.params))
+    def surface(self, states: RoastState) -> Float[Array, "*batch"]:
+        """The temperature T_s of the surface, between the crust's and the oven's.
+
+        Args:
+            states: The state of one time, or of many along the first axis.
+
+        Returns:
+            The temperature, in K.
+        """
+        params = paramax.unwrap(self.params)
+        return _surface(states, params)

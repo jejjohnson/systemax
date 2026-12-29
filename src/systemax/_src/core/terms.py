@@ -1,41 +1,20 @@
 """The terms of a right-hand side, and how they add up.
 
-A right-hand side is additive::
+A right-hand side is a sum, dx/dt = ∑_i f_i(t, x; θ), and each f_i is a `Term`:
+an ``eqx.Module`` that maps ``(t, state, args)`` to a change with the structure
+of the state. Terms form a small closed algebra:
 
-    d(state)/dt = infection(state) + recovery(state) + ...
+- ``a + b`` is a `Sum`;
+- ``c * a`` and ``a * c`` are a `Scaled`, whose coefficient has a gradient;
+- ``-a`` and ``a - b`` are written with those two;
+- ``a @ b`` is a `Compose`, ``a(b(state))``.
 
-This module makes that decomposition first-class. Each additive
-contribution is a :class:`Term` — an ``eqx.Module`` mapping
-``(t, state, args) -> tendency`` (a pytree with the same structure as
-``state``). Terms form a small closed algebra:
+Every term has a kind, explicit unless `implicit` marks it. `partition` groups
+the summands by kind, and `build_diffrax_terms` gives them to diffrax, so that a
+solver such as ``diffrax.KenCarp3`` steps the stiff part implicitly and the rest
+explicitly (IMEX). A `TermModel` evaluates the whole tree.
 
-- ``a + b``            → :class:`Sum`     (additive composition)
-- ``c * a`` / ``a * c``→ :class:`Scaled`  (scalar coefficient; differentiable)
-- ``-a`` / ``a - b``   → sugar over ``Scaled`` / ``Sum``
-- ``a @ b``            → :class:`Compose` (operator composition: ``a(b(state))``)
-
-The assembled term tree is what a :class:`TermModel` evaluates in its
-``vector_field``. The module came from sesmax-core, which imports it from here.
-
-IMEX / operator splitting
--------------------------
-Every term carries a ``kind`` label — ``"explicit"`` (default) or
-``"implicit"``. Use :func:`implicit` / :func:`explicit` to tag a term.
-:func:`partition` flattens a (possibly nested) :class:`Sum` and groups
-its summands by kind, and :func:`build_diffrax_terms` assembles the
-appropriate diffrax term object:
-
-- a single :class:`diffrax.ODETerm` when every summand shares a kind, or
-- a :class:`diffrax.MultiTerm` of (explicit, implicit) ``ODETerm`` s,
-
-which an IMEX solver (``diffrax.KenCarp3``, ``diffrax.Sil3``, …) can
-integrate by routing the stiff implicit part through its implicit stage.
-This is the seam that lets a model "mix and match which time stepper
-handles which term".
-
-The coefficients on :class:`Scaled` are ordinary JAX leaves, so a term
-tree is differentiable end-to-end — ``jax.grad`` of a loss with respect
-to a diffusion coefficient flows straight through ``Scaled.coeff``.
+The module came from sesmax-core, which imports it from here.
 """
 
 from __future__ import annotations
@@ -54,7 +33,8 @@ from jaxtyping import ArrayLike, PyTree
 from systemax.exceptions import ValidationError
 
 
-Kind = str  # "explicit" | "implicit"
+# "explicit", "implicit" or "mixed"
+Kind = str
 
 EXPLICIT: Kind = "explicit"
 IMPLICIT: Kind = "implicit"
@@ -65,20 +45,29 @@ MIXED: Kind = "mixed"
 def add_fields(left: Any, right: Any) -> Any:
     """``left + right`` for one field of a state.
 
-    :class:`Sum` adds the tendencies of its terms with it, field by field. A
-    package whose fields are more than arrays registers how two of them add,
-    such as a field that knows its point on a grid and refuses to join one on
-    another point. The rule is used when either operand is of the type, and
-    :class:`Sum` passes it the operand of that type first.
+    `Sum` adds the changes of its terms with it, field by field. A package whose
+    fields are more than arrays registers how two of them add, such as a field
+    that knows its point on a grid and refuses to join one on another point. The
+    rule is used when either operand is of the type, and `Sum` passes it the
+    operand of that type first.
 
     Args:
         left: One field, or one leaf of it when its type has no rule.
-        right: The same field of another tendency.
+        right: The same field of another change.
 
     Returns:
         Their sum.
 
     Examples:
+        Arrays add as they always do:
+
+        >>> import jax.numpy as jnp
+        >>> from systemax.core import TermFn, add_fields
+        >>> bool(jnp.allclose(add_fields(jnp.ones(2), 0.5), 1.5))
+        True
+
+        A type of one's own adds by the rule registered for it:
+
         >>> class Litres:
         ...     def __init__(self, amount: float) -> None:
         ...         self.amount = amount
@@ -86,8 +75,8 @@ def add_fields(left: Any, right: Any) -> Any:
         ... def _(left: Litres, right: Litres) -> Litres:
         ...     return Litres(left.amount + right.amount)
         >>> term = TermFn(lambda t, state, args: state)
-        >>> (term + term)(0.0, Litres(1.5)).amount
-        3.0
+        >>> (term + term)(0.0, Litres(1.5)).amount == 3.0
+        True
     """
     return operator.add(left, right)
 
@@ -100,39 +89,59 @@ def _has_rule(x: Any) -> bool:
 def _add(left: Any, right: Any) -> Any:
     """``left + right``, by the rule of whichever operand has one."""
     if _has_rule(right) and not _has_rule(left):
-        left, right = right, left  # a rule takes its own type first
+        # a rule takes its own type first
+        left, right = right, left
     return add_fields(left, right)
 
 
 class Term(eqx.Module):
-    """A single additive contribution to a model right-hand side.
+    """One contribution f(t, x; θ) to a right-hand side dx/dt.
 
-    Subclasses implement :meth:`__call__` with the signature
-    ``(t, state, args=None) -> tendency`` where ``tendency`` is a pytree
-    matching the structure of ``state``.
+    A subclass gives ``__call__(t, state, args)``, which returns a change with
+    the structure of ``state``. Terms combine with ``+``, ``-``, ``*`` by a
+    number, and ``@``. A term is explicit unless `implicit` marks it.
 
-    Terms compose via the arithmetic operators (:meth:`__add__`,
-    :meth:`__mul__`, :meth:`__sub__`, :meth:`__neg__`, :meth:`__matmul__`).
-    The :attr:`kind` property drives IMEX partitioning; leaf terms are
-    ``"explicit"`` by default — wrap with :func:`implicit` to mark a term
-    for the implicit stage of a splitting integrator.
+    Examples:
+        >>> import jax.numpy as jnp
+        >>> from systemax.core import Term
+        >>> class Decay(Term):
+        ...     rate: float
+        ...
+        ...     def __call__(self, t, state, args=None):
+        ...         return -self.rate * state
+        >>> decay = Decay(rate=0.5)
+        >>> bool(jnp.allclose(decay(0.0, jnp.array(4.0)), -2.0))
+        True
+
+        Two terms add up, and a number scales them:
+
+        >>> both = decay + 3.0 * decay
+        >>> bool(jnp.allclose(both(0.0, jnp.array(4.0)), -8.0))
+        True
     """
 
     @abc.abstractmethod
     def __call__(
         self, t: ArrayLike, state: PyTree, args: PyTree | None = None
     ) -> PyTree:
-        """Return this term's contribution to the tendency at time ``t``."""
-        ...
+        """The contribution f(t, x; θ) of this term.
 
-    # -- IMEX label ----------------------------------------------------
+        Args:
+            t: The time t.
+            state: The state x.
+            args: What else the term reads, such as the parameters θ.
+
+        Returns:
+            The change, a pytree with the structure of ``state``.
+        """
+        ...
 
     @property
     def kind(self) -> Kind:
-        """Integration kind for IMEX splitting (``"explicit"`` by default)."""
+        """The stage that steps this term, ``"explicit"`` by default."""
         return EXPLICIT
 
-    # -- algebra -------------------------------------------------------
+    # --- algebra ---
 
     def __add__(self, other: Term) -> Term:
         if other is _ZERO:
@@ -140,7 +149,7 @@ class Term(eqx.Module):
         return Sum.of(self, other)
 
     def __radd__(self, other: Term) -> Term:
-        # Enables ``sum(terms)`` which seeds with the int 0.
+        # the built-in ``sum(terms)`` starts from the integer 0
         if other == 0 or other is _ZERO:
             return self
         return Sum.of(other, self)
@@ -158,21 +167,28 @@ class Term(eqx.Module):
         return Sum.of(self, Scaled(other, -1.0))
 
     def __matmul__(self, inner: Term) -> Term:
-        """Operator composition: ``(self @ inner)(state) == self(inner(state))``."""
+        """This term applied to what ``inner`` returns: ``self(inner(state))``."""
         return Compose(self, inner)
 
 
 class TermFn(Term):
-    """Adapt a plain callable into a :class:`Term`.
-
-    Useful for wrapping an existing model's per-physics function, or for
-    quick composition in tests. The callable must accept
-    ``(t, state, args)`` and return a tendency pytree.
+    """A plain function as a `Term`, f(t, x; θ) = fn(t, x, θ).
 
     Args:
-        fn: The vector-field callable.
-        kind: IMEX label for the wrapped function. Defaults to
-            ``"explicit"``.
+        fn: The function of ``(t, state, args)``, which returns a change.
+        _kind: The stage that steps it, ``"explicit"`` by default.
+
+    Examples:
+        >>> import jax.numpy as jnp
+        >>> from systemax.core import TermFn, implicit
+        >>> decay = TermFn(lambda t, state, args: -0.5 * state)
+        >>> bool(jnp.allclose(decay(0.0, jnp.array(4.0)), -2.0))
+        True
+
+        `implicit` moves it to the other stage:
+
+        >>> decay.kind, implicit(decay).kind
+        ('explicit', 'implicit')
     """
 
     fn: Callable[[ArrayLike, PyTree, PyTree | None], PyTree]
@@ -189,46 +205,68 @@ class TermFn(Term):
 
 
 class Sum(Term):
-    """Additive composition of terms: ``sum_i terms[i](t, state, args)``.
+    """The sum of terms, ∑_i f_i(t, x; θ).
 
-    Construct via the ``+`` operator or :meth:`of` (which flattens nested
-    sums so ``(a + b) + c`` and ``a + (b + c)`` yield the same flat tree).
+    Made with ``+`` or with `Sum.of`, which flattens nested sums, so that
+    ``(a + b) + c`` and ``a + (b + c)`` are the same tree.
 
     Args:
-        terms: The summands, added leaf by leaf with :func:`add_fields`.
+        terms: The summands f_i, added leaf by leaf with `add_fields`.
+
+    Examples:
+        >>> import jax.numpy as jnp
+        >>> from systemax.core import Sum, TermFn
+        >>> grow = TermFn(lambda t, state, args: state)
+        >>> push = TermFn(lambda t, state, args: jnp.ones_like(state))
+        >>> bool(jnp.allclose((grow + push)(0.0, jnp.array(4.0)), 5.0))
+        True
+
+        Nested sums are flat:
+
+        >>> len(((grow + push) + grow).terms)
+        3
+
+        One term alone stays itself:
+
+        >>> Sum.of(grow) is grow
+        True
     """
 
     terms: tuple[Term, ...]
 
     @classmethod
     def of(cls, *terms: Term) -> Term:
-        """Build a flattened :class:`Sum`, dropping :data:`_ZERO` summands.
+        """The flat sum of ``terms``, without the terms that are zero.
 
-        Returns the lone term unchanged when only one survives, so the
-        algebra stays free of redundant single-element ``Sum`` nodes.
+        Args:
+            *terms: The summands, sums among them.
+
+        Returns:
+            A `Sum`, or the term itself when only one is left.
         """
-        flat: list[Term] = []
-        for t in terms:
-            if t is _ZERO:
+        summands: list[Term] = []
+        for term in terms:
+            if term is _ZERO:
                 continue
-            if isinstance(t, Sum):
-                flat.extend(t.terms)
+            if isinstance(term, Sum):
+                summands.extend(term.terms)
             else:
-                flat.append(t)
-        if not flat:
+                summands.append(term)
+        if not summands:
             return _ZERO
-        if len(flat) == 1:
-            return flat[0]
-        return cls(tuple(flat))
+        if len(summands) == 1:
+            return summands[0]
+        return cls(tuple(summands))
 
     def __call__(
         self, t: ArrayLike, state: PyTree, args: PyTree | None = None
     ) -> PyTree:
         contributions = [term(t, state, args) for term in self.terms]
-        acc = contributions[0]
+        # dx/dt = ∑_i f_i(t, x; θ)
+        change = contributions[0]
         for contribution in contributions[1:]:
-            acc = jtu.tree_map(_add, acc, contribution, is_leaf=_has_rule)
-        return acc
+            change = jtu.tree_map(_add, change, contribution, is_leaf=_has_rule)
+        return change
 
     @property
     def kind(self) -> Kind:
@@ -239,16 +277,28 @@ class Sum(Term):
 
 
 class Scaled(Term):
-    """A term multiplied by a scalar coefficient.
+    """A term times a number, c f(t, x; θ).
 
-    The coefficient is an ordinary (non-static) field, so it is a JAX
-    leaf visible to ``jax.grad`` / ``jax.jit`` — coefficients can be
-    optimised or swept. Scaling delegates its :attr:`kind` to the inner
+    The number is a leaf, so ``jax.grad`` reaches it. The kind is the one of the
     term.
 
     Args:
-        term: The term to scale.
-        coeff: Scalar multiplier (may be a Python float or a JAX scalar).
+        term: The term f.
+        coeff: The number c, a Python float or a scalar array.
+
+    Examples:
+        >>> import jax
+        >>> import jax.numpy as jnp
+        >>> from systemax.core import Scaled, TermFn
+        >>> grow = TermFn(lambda t, state, args: state)
+        >>> bool(jnp.allclose((3.0 * grow)(0.0, jnp.array(4.0)), 12.0))
+        True
+
+        The slope in c is the term itself:
+
+        >>> slope = jax.grad(lambda c: Scaled(grow, c)(0.0, jnp.array(4.0)))(3.0)
+        >>> bool(jnp.allclose(slope, 4.0))
+        True
     """
 
     term: Term
@@ -257,8 +307,9 @@ class Scaled(Term):
     def __call__(
         self, t: ArrayLike, state: PyTree, args: PyTree | None = None
     ) -> PyTree:
-        inner = self.term(t, state, args)
-        return jtu.tree_map(lambda leaf: self.coeff * leaf, inner)
+        change = self.term(t, state, args)
+        # c f(t, x; θ)
+        return jtu.tree_map(lambda leaf: self.coeff * leaf, change)
 
     @property
     def kind(self) -> Kind:
@@ -266,19 +317,28 @@ class Scaled(Term):
 
 
 class Compose(Term):
-    """Operator composition: ``Compose(outer, inner)(state) = outer(inner(state))``.
+    """One term applied to what another returns, f(t, g(t, x; θ); θ).
 
-    This is the multiplicative ("product") side of the algebra, in the
-    operator-composition sense rather than a pointwise product —
-    e.g. a biharmonic operator is ``Compose(laplacian, laplacian)``.
-
-    The inner term's output is fed back in as the ``state`` argument of
-    the outer term (both must map a field to a like-shaped field). ``t``
-    and ``args`` are threaded through unchanged.
+    This is composition, not a product point by point: a biharmonic operator is
+    ``Compose(laplacian, laplacian)``. The output of the inner term is the state
+    of the outer one, so both keep its structure; ``t`` and ``args`` reach both.
 
     Args:
-        outer: Applied second (to the inner result).
-        inner: Applied first (to the incoming state).
+        outer: The term f, applied second.
+        inner: The term g, applied first.
+
+    Examples:
+        >>> import jax.numpy as jnp
+        >>> from systemax.core import TermFn, implicit
+        >>> double = TermFn(lambda t, state, args: 2.0 * state)
+        >>> add_one = TermFn(lambda t, state, args: state + 1.0)
+        >>> bool(jnp.allclose((double @ add_one)(0.0, jnp.array(3.0)), 8.0))
+        True
+
+        One implicit part makes the whole implicit:
+
+        >>> (double @ implicit(add_one)).kind
+        'implicit'
     """
 
     outer: Term
@@ -287,45 +347,42 @@ class Compose(Term):
     def __call__(
         self, t: ArrayLike, state: PyTree, args: PyTree | None = None
     ) -> PyTree:
-        return self.outer(t, self.inner(t, state, args), args)
+        # g(t, x; θ)
+        inner_change = self.inner(t, state, args)
+        # f(t, g(t, x; θ); θ)
+        return self.outer(t, inner_change, args)
 
     @property
     def kind(self) -> Kind:
-        # Composition is treated as a single atomic leaf for IMEX
-        # partitioning; if either factor is implicit, or a mixed sum that
-        # contains an implicit part, the whole composite routes to the
-        # implicit stage.
+        # a composition cannot be split, so one implicit part, or a mixed sum
+        # that holds one, takes the whole to the implicit stage
         if {self.outer.kind, self.inner.kind} & {IMPLICIT, MIXED}:
             return IMPLICIT
         return EXPLICIT
 
 
 class _Zero(Term):
-    """The additive identity term (returns a zeros-like tendency).
+    """The term that changes nothing, f(t, x; θ) = 0.
 
-    Singleton; use the module-level :data:`_ZERO`. Adding it to any term
-    is a no-op, which keeps :meth:`Sum.of` and ``sum(...)`` clean.
+    There is one, ``_ZERO``. Adding it to a term gives that term back.
     """
 
     def __call__(
         self, t: ArrayLike, state: PyTree, args: PyTree | None = None
     ) -> PyTree:
+        # f(t, x; θ) = 0
         return jtu.tree_map(lambda leaf: leaf * 0.0, state)
 
 
 _ZERO = _Zero()
 
 
-# ----------------------------------------------------------------------
-# IMEX tagging
-# ----------------------------------------------------------------------
-
-
 class _Kinded(Term):
-    """Wrap a term to override its IMEX :attr:`kind` label.
+    """A term with another kind, made by `implicit` and `explicit`.
 
-    Produced by :func:`implicit` / :func:`explicit`. Evaluation is a
-    transparent pass-through to the wrapped term.
+    Args:
+        term: The term, evaluated as it is.
+        _kind: Its new kind.
     """
 
     term: Term
@@ -342,50 +399,100 @@ class _Kinded(Term):
 
 
 def implicit(term: Term) -> Term:
-    """Tag ``term`` for the implicit stage of an IMEX integrator."""
+    """Mark a term for the implicit stage of an IMEX solver.
+
+    Args:
+        term: The term, of any kind.
+
+    Returns:
+        The same term, implicit.
+
+    Examples:
+        >>> from systemax.core import TermFn, explicit, implicit
+        >>> decay = TermFn(lambda t, state, args: -state)
+        >>> implicit(decay).kind
+        'implicit'
+
+        The last mark counts:
+
+        >>> implicit(explicit(decay)).kind
+        'implicit'
+    """
     return _Kinded(term, IMPLICIT)
 
 
 def explicit(term: Term) -> Term:
-    """Tag ``term`` for the explicit stage of an IMEX integrator."""
+    """Mark a term for the explicit stage of an IMEX solver.
+
+    Args:
+        term: The term, of any kind.
+
+    Returns:
+        The same term, explicit.
+
+    Examples:
+        >>> from systemax.core import TermFn, explicit, implicit
+        >>> decay = TermFn(lambda t, state, args: -state)
+        >>> explicit(decay).kind
+        'explicit'
+
+        The last mark counts:
+
+        >>> explicit(implicit(decay)).kind
+        'explicit'
+    """
     return _Kinded(term, EXPLICIT)
 
 
-# ----------------------------------------------------------------------
-# Partitioning + diffrax bridge
-# ----------------------------------------------------------------------
-
-
 def _iter_summands(term: Term) -> Iterator[Term]:
-    """Yield the flat additive summands of ``term``.
+    """The summands of a term, one after the other.
 
-    Recurses into :class:`Sum`, and distributes a :class:`Scaled` over a
-    mixed sum, ``c (a + b) = c a + c b``, so that scaling or negating an
-    IMEX sum keeps its implicit summands on the implicit stage. A scaled
+    A `Sum` is opened up. A `Scaled` is spread over a mixed sum,
+    c (f + g) = c f + c g, so that its implicit summands stay implicit. A scaled
     term of a single kind stays one summand.
     """
     if isinstance(term, Sum):
-        for sub in term.terms:
-            yield from _iter_summands(sub)
+        for summand in term.terms:
+            yield from _iter_summands(summand)
     elif isinstance(term, Scaled) and term.kind == MIXED:
-        for sub in _iter_summands(term.term):
-            yield Scaled(sub, term.coeff)
+        # c (f + g) = c f + c g
+        for summand in _iter_summands(term.term):
+            yield Scaled(summand, term.coeff)
     else:
         yield term
 
 
 def partition(term: Term) -> tuple[Term | None, Term | None]:
-    """Split ``term`` into ``(explicit, implicit)`` sub-terms by kind.
+    """Split a term into its explicit and its implicit part, f = f_ex + f_im.
 
-    Flattens nested :class:`Sum` nodes and groups the summands by their
-    :attr:`Term.kind`. A non-Sum term is treated as a single summand.
+    Algorithm:
+        1. List the summands, with nested sums opened up and a factor spread
+           over a mixed sum: c (f + g) = c f + c g.
+        2. Group them by kind.
+        3. Add up each group.
 
     Args:
-        term: The (possibly composite) term to split.
+        term: The term f to split.
 
     Returns:
-        ``(explicit_part, implicit_part)``. Either element is ``None``
-        when no summand of that kind is present.
+        The explicit part f_ex and the implicit part f_im, each None when no
+        summand is of that kind.
+
+    Examples:
+        >>> import jax.numpy as jnp
+        >>> from systemax.core import TermFn, implicit, partition
+        >>> slow = TermFn(lambda t, state, args: -state)
+        >>> stiff = implicit(TermFn(lambda t, state, args: -50.0 * state))
+        >>> slow_part, stiff_part = partition(2.0 * (slow + stiff))
+        >>> bool(jnp.allclose(slow_part(0.0, jnp.array(1.0)), -2.0))
+        True
+        >>> bool(jnp.allclose(stiff_part(0.0, jnp.array(1.0)), -100.0))
+        True
+
+        A kind that is not there is None:
+
+        >>> partition(slow)[1] is None
+        True
     """
     explicit_terms: list[Term] = []
     implicit_terms: list[Term] = []
@@ -401,25 +508,25 @@ def partition(term: Term) -> tuple[Term | None, Term | None]:
 
 
 class _TermVectorField(eqx.Module):
-    """A term as a diffrax-style ``f(t, y, args)`` vector field.
+    """A term as the vector field that diffrax calls.
 
     A pytree rather than a closure, so that a term tree built again for the next
     call finds the compiled solve of the last one.
 
     Args:
         term: The term to evaluate.
-        state_fn: Applied to ``y`` before the term, to enforce boundary
-            conditions at every stage of every (explicit / implicit) sub-term,
-            or ``None``.
+        state_fn: Applied to the state before the term, or None.
     """
 
     term: Term
     state_fn: Callable[[PyTree], PyTree] | None
 
-    def __call__(self, t: ArrayLike, y: PyTree, args: PyTree | None = None) -> PyTree:
+    def __call__(
+        self, t: ArrayLike, state: PyTree, args: PyTree | None = None
+    ) -> PyTree:
         if self.state_fn is not None:
-            y = self.state_fn(y)
-        return self.term(t, y, args)
+            state = self.state_fn(state)
+        return self.term(t, state, args)
 
 
 def build_diffrax_terms(
@@ -427,28 +534,37 @@ def build_diffrax_terms(
     *,
     state_fn: Callable[[PyTree], PyTree] | None = None,
 ) -> dfx.AbstractTerm:
-    """Build the diffrax term object for ``term``, IMEX-aware.
+    """The diffrax term of a term, split in two when its kinds are mixed.
 
-    - If every summand shares a single kind, returns one
-      :class:`diffrax.ODETerm`.
-    - If the term mixes explicit and implicit summands, returns a
-      :class:`diffrax.MultiTerm` whose first element is the explicit
-      ``ODETerm`` and whose second is the implicit ``ODETerm`` — the
-      ordering expected by diffrax IMEX solvers
-      (``KenCarp3``/``KenCarp4``/``Sil3``/``KenCarp5``).
+    Algorithm:
+        1. Split the term by kind, f = f_ex + f_im, with `partition`.
+        2. Make a vector field of each part, which applies ``state_fn`` first.
+        3. Return one ``diffrax.ODETerm`` when there is one part, or a
+           ``diffrax.MultiTerm`` of the explicit and the implicit one, in the
+           order that ``KenCarp3``, ``KenCarp4``, ``KenCarp5`` and ``Sil3``
+           expect.
 
     Args:
-        term: The assembled right-hand-side term.
-        state_fn: Optional state preprocessor applied to ``y`` before
-            each sub-term evaluation (e.g. boundary-condition
-            enforcement). Applied uniformly to the explicit and implicit
-            parts so both integrator stages see a BC-consistent state.
+        term: The right-hand side f.
+        state_fn: Applied to the state before each part is evaluated, such as
+            the boundary conditions, so that both stages see the same state.
 
     Returns:
-        A diffrax term suitable for ``diffrax.diffeqsolve``.
+        What ``diffrax.diffeqsolve`` takes as its terms.
 
     Raises:
         ValidationError: If ``term`` has no summands.
+
+    Examples:
+        >>> from systemax.core import TermFn, build_diffrax_terms, implicit
+        >>> decay = TermFn(lambda t, state, args: -state)
+        >>> type(build_diffrax_terms(decay)).__name__
+        'ODETerm'
+
+        Two kinds make two parts:
+
+        >>> type(build_diffrax_terms(decay + implicit(decay))).__name__
+        'MultiTerm'
     """
     explicit_part, implicit_part = partition(term)
 
@@ -461,20 +577,3 @@ def build_diffrax_terms(
     if single is None:
         raise ValidationError("'term' must have a summand, got none")
     return dfx.ODETerm(_TermVectorField(single, state_fn))
-
-
-__all__ = [
-    "EXPLICIT",
-    "IMPLICIT",
-    "MIXED",
-    "Compose",
-    "Kind",
-    "Scaled",
-    "Sum",
-    "Term",
-    "TermFn",
-    "build_diffrax_terms",
-    "explicit",
-    "implicit",
-    "partition",
-]

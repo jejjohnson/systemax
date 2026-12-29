@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import jax.numpy as jnp
-from jaxtyping import Array, ArrayLike
+from jaxtyping import Array, ArrayLike, Float
 
 
-def exchange(first: ArrayLike, second: ArrayLike, constant: ArrayLike) -> Array:
+def exchange(
+    first: Float[ArrayLike, "*#batch"],
+    second: Float[ArrayLike, "*#batch"],
+    constant: Float[ArrayLike, "*#batch"],
+) -> Float[Array, "*batch"]:
     """Two places swap in proportion to how much they differ: r = k (x − y).
 
     It assumes that each place is well mixed, and that what lies between them
@@ -23,10 +27,19 @@ def exchange(first: ArrayLike, second: ArrayLike, constant: ArrayLike) -> Array:
         The rate r from the first to the second, below zero when y > x.
 
     Examples:
-        >>> exchange(5.0, 3.0, 0.5).item()
-        1.0
-        >>> exchange(3.0, 5.0, 0.5).item()
-        -1.0
+        Heat flows from the warm place to the cold one:
+
+        >>> import jax.numpy as jnp
+        >>> from systemax.rules import exchange
+        >>> bool(jnp.allclose(exchange(5.0, 3.0, 0.5), 1.0))
+        True
+
+        The other way round, the rate is below zero, and between equals it is
+        zero:
+
+        >>> rate = exchange(jnp.array([3.0, 5.0]), 5.0, 0.5)
+        >>> bool(jnp.allclose(rate, jnp.array([-1.0, 0.0])))
+        True
 
     References:
         Newton, I. (1701). Scala graduum caloris. Philosophical Transactions of
@@ -34,4 +47,7 @@ def exchange(first: ArrayLike, second: ArrayLike, constant: ArrayLike) -> Array:
         Fick, A. (1855). Ueber Diffusion. Annalen der Physik 170, 59-86.
         doi:10.1002/andp.18551700105
     """
-    return jnp.multiply(constant, jnp.subtract(first, second))
+    # x − y
+    difference = jnp.subtract(first, second)
+    # r = k (x − y)
+    return jnp.multiply(constant, difference)
