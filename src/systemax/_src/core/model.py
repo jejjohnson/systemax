@@ -249,18 +249,15 @@ class Model(eqx.Module):
 
         Override to return the quantities by name.
 
-        Overrides receive an already-unwrapped model, because callers
-        reach this through :meth:`diagnostics`. Calling ``diagnose``
-        directly on a model with constrained parameters is a mistake;
-        it raises rather than returning a wrong number, since arithmetic
-        on a ``paramax`` wrapper is a type error.
+        Overrides read plain parameters: constrained ones are unwrapped
+        before the call, here and through :meth:`diagnostics`.
         """
         return {}
 
     def diagnostics(self, state: PyTree) -> PyTree:
         """Diagnostics with constrained parameters reconstituted.
 
-        The entry point to prefer over :meth:`diagnose`: it applies
+        It applies
         ``paramax.unwrap`` first, so a model carrying wrapped
         parameters reports the same diagnostics as the equivalent model
         carrying plain arrays. A no-op for unwrapped models.

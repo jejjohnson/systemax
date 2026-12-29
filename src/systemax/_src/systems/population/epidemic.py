@@ -30,9 +30,10 @@ class EpidemicParams(Params):
         contact: How many people one ill person would infect in a day if all
             were well, β in 1/day. A habit and not a law: it stands for
             contacts that the model does not see.
-        recovery: The share of the ill who get over it in a day, γ in 1/day.
+        recovery: The rate at which the ill get over it, γ in 1/day. A measured
+            curve: how long people stay ill, taken as one average, 1/γ.
         pool: Confirmed cases if everyone who can fall ill does, in the unit
-            the cases are counted in.
+            the cases are counted in. A scale.
     """
 
     contact: Any = eqx.field(converter=as_parameter)
@@ -96,7 +97,8 @@ class Epidemic(FlowModel):
         """What is observed: the confirmed cases between one time and the next.
 
         Whoever fell ill since the last time is ill now or over it, and was
-        neither then.
+        neither then. This holds only while nobody leaves ``over``: with a flow
+        out of it, the count is too low, by those who left.
 
         Args:
             states: The states along the first axis, as ``integrate`` saves them.

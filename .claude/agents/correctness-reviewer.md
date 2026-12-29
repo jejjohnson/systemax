@@ -16,7 +16,7 @@ The diff (`git diff <base>...HEAD`, default base `main`) or the files you are gi
 2. **Equations.** The docstring's equations against the flows, term by term; a parameter documented as a rate and used as a time; the paper it cites against the formula.
 3. **Units.** Days and hours, shares and counts, mg/kg and mg/L in one expression; a constant whose unit depends on the unit of the stocks (`mass_action`).
 4. **Observations.** New cases taken from the stock that is ill now instead of all who ever were; the difference taken along the wrong axis; one more or one fewer value than the docstring says.
-5. **Time steps.** A constant step near or above 2 / k for the fastest rate k in the example, the tests or the docs; a result that changes when the step is halved.
+5. **Time steps.** A constant step near or above 3.5 / k (Tsit5; 2 / k for Euler) for the fastest rate k in the example, the tests or the docs; a result that changes when the step is halved.
 6. **Parameters.** `self.params` read outside the unwrapped methods without `paramax.unwrap`; a static field that should be a leaf; a frozen parameter with a gradient.
 7. **Compilation and transforms.** A lambda or a closure made in a constructor or a method and used as a rate; Python control flow on a traced value; a result that differs under `jit`, `vmap` or float32.
 8. **Tests and docs.** A tolerance with no comment saying where it comes from; a test that would pass on a wrong answer; a number in the prose that no code prints; a claim about evidence that GeoBench's report does not make.

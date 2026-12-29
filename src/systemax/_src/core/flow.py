@@ -11,7 +11,7 @@ import jax.tree_util as jtu
 from jaxtyping import Array, PyTree
 
 from systemax._src.core.model import Model
-from systemax._src.core.terms import Term
+from systemax._src.core.terms import EXPLICIT, Term
 from systemax._src.core.types import Params
 from systemax.exceptions import ValidationError
 
@@ -87,11 +87,21 @@ class FlowModel(Model):
 
     Args:
         params: The numbers the rates read.
-        flows: The flows, added with ``+``.
+        flows: The flows, added with ``+``, all explicit.
+
+    Raises:
+        ValidationError: If a flow is marked implicit. A
+            [`TermModel`][systemax.core.TermModel] can split its terms.
     """
 
     params: Params
     flows: Term
+
+    def __check_init__(self) -> None:
+        if self.flows.kind != EXPLICIT:
+            raise ValidationError(
+                f"'flows' must all be explicit, got {self.flows.kind!r}"
+            )
 
     def vector_field(self, t: Any, state: PyTree, args: PyTree | None = None) -> PyTree:
         """The change of every stock.

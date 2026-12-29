@@ -50,8 +50,12 @@ def as_parameter(value: Any) -> Array | AbstractUnwrappable:
         value: A number, an array or a wrapper.
 
     Returns:
-        The wrapper unchanged, or ``jnp.asarray(value)``.
+        The wrapper unchanged, or an array. A whole number becomes a float, since
+        an integer has no gradient.
     """
     if isinstance(value, AbstractUnwrappable):
         return value
-    return jnp.asarray(value)
+    value = jnp.asarray(value)
+    if not jnp.issubdtype(value.dtype, jnp.inexact):
+        value = value.astype(jnp.result_type(float))
+    return value

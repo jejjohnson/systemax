@@ -50,7 +50,7 @@ The same in every repository of the stack; the plugin's reviewers hold the full 
 ### Known traps
 
 - A constrained parameter is a paramax wrapper until it is unwrapped. `vector_field`, `diagnose` and `apply_boundary_conditions` are unwrapped by `Model`; any other method that reads `self.params` calls `paramax.unwrap` itself.
-- A constant time step above about 2 / k is unstable for a first-order loss at rate k. Check it before calling a result a property of the system.
+- A constant time step above about 3.5 / k is unstable for a first-order loss at rate k with the default Tsit5 (2 / k for Euler). Check it before calling a result a property of the system.
 
 ### Do not flag
 

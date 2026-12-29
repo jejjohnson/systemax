@@ -170,3 +170,16 @@ def test_a_process_is_added_as_a_flow() -> None:
     # At rest S = 1/R₀ = 2/3, and I = (1 − S) · 0.01 / (0.4 + 0.01).
     np.testing.assert_allclose(end.well[-1], 2 / 3, rtol=1e-6)
     np.testing.assert_allclose(end.ill[-1], 0.01 / 0.41 / 3, rtol=1e-6)
+
+
+def test_new_cases_are_the_infections_of_the_week() -> None:
+    params = EpidemicParams(contact=0.6, recovery=0.4, pool=300.0)
+    model = Epidemic(params)
+    times = jnp.linspace(0.0, 28.0, 2801)
+    states = model.integrate(
+        model.start(0.01), 0.0, 28.0, 0.01, saveat=dfx.SaveAt(ts=times)
+    ).ys
+    rate = np.asarray(300.0 * 0.6 * states.well * states.ill)
+    weekly = [np.trapezoid(rate[i : i + 701], dx=0.01) for i in range(0, 2800, 700)]
+    seen = model.new_cases(jax.tree.map(lambda x: x[::700], states))
+    np.testing.assert_allclose(seen, weekly, rtol=1e-5)

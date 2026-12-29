@@ -27,9 +27,12 @@ class DrugParams(Params):
     """The numbers of a drug in one person.
 
     Args:
-        absorption: The share of the gut that enters the blood in an hour, 1/h.
-        loss: The share of the blood that is lost in an hour, 1/h.
-        volume: The litres that the drug spreads in, for each kilogram, L/kg.
+        absorption: The rate at which the drug enters the blood, kₐ in 1/h. A
+            measured curve: it differs between people, and with food.
+        loss: The rate at which it leaves the blood, kₑ in 1/h. A measured
+            curve: it holds while the liver is far from its limit.
+        volume: The litres that the drug seems to spread in, for each kilogram,
+            V in L/kg. A scale, which nobody could measure in the body.
     """
 
     absorption: Any = eqx.field(converter=as_parameter)

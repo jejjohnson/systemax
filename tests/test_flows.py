@@ -19,6 +19,7 @@ from systemax.core import (
     State,
     as_parameter,
     frozen,
+    implicit,
     total,
 )
 from systemax.rules import first_order
@@ -99,3 +100,13 @@ def test_as_parameter_keeps_a_wrapper_and_makes_a_number_an_array() -> None:
     assert as_parameter(wrapper) is wrapper
     assert paramax.unwrap(wrapper) == 2.0
     assert eqx.is_array(as_parameter(2.0))
+
+
+def test_a_whole_number_still_has_a_gradient() -> None:
+    slope = eqx.filter_grad(lambda p: LEAK(0.0, FULL, p).lower)(Pipe(leak=1))
+    assert slope.leak == 4.0
+
+
+def test_an_implicit_flow_is_refused() -> None:
+    with pytest.raises(ValidationError, match="must all be explicit"):
+        FlowModel(Pipe(leak=0.5), implicit(LEAK) + LEAK)

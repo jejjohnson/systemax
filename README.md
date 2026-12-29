@@ -44,7 +44,7 @@ drug = Flow("gut", "blood", absorption) + Flow("blood", "gone", loss)
 | `systemax.core` | stocks, flows, and the model that runs them; it came from sesmax-core |
 | `systemax.systems` | `Epidemic` and `Drug`, ready to run |
 
-Every model runs with diffrax, and `jax.grad` reaches every number in it, so an optimiser or a filter can fit it. The Earth system stays in [sesmax](https://github.com/jejjohnson/sesmax), above this package.
+Every model runs with diffrax, and `eqx.filter_grad` reaches every number in it, so an optimiser or a filter can fit it. The Earth system stays in [sesmax](https://github.com/jejjohnson/sesmax), above this package.
 
 ## How far to trust the two models
 

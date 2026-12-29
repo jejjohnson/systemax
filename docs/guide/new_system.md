@@ -8,6 +8,7 @@ from typing import Any
 import diffrax as dfx
 import equinox as eqx
 import jax.numpy as jnp
+import paramax
 from jaxtyping import Array
 
 from systemax.core import Flow, FlowModel, Params, State, Term, as_parameter
@@ -22,9 +23,9 @@ class CoffeeState(State):
 
 # --- the numbers ---
 class CoffeeParams(Params):
-    # the share of the heat lost in a minute, 1/min
+    # the rate at which the heat is lost, 1/min: a measured curve
     cooling: Any = eqx.field(converter=as_parameter)
-    # the heat that warms the cup by one degree, kJ/°C
+    # the heat that warms the cup by one degree, kJ/°C: a scale
     capacity: Any = eqx.field(converter=as_parameter)
 
 
@@ -39,7 +40,7 @@ class Coffee(FlowModel):
 
     # --- what is observed: a thermometer in the cup ---
     def temperature(self, states, room):
-        return room + states.cup / self.params.capacity
+        return room + states.cup / paramax.unwrap(self.params).capacity
 
 
 model = Coffee(CoffeeParams(cooling=0.05, capacity=1.0))
@@ -53,7 +54,7 @@ print([round(value, 1) for value in levels.tolist()])
 
 ## Choose the time step
 
-`integrate` takes a constant step unless you ask for another. A first-order loss at rate $k$ blows up when the step is well above $2 / k$, as a diffusion scheme does past its limit. A tenth of $1 / k$, for the fastest $k$ in the system, is a good start. Halve it and see that nothing changes. Or let diffrax choose:
+`integrate` takes a constant step unless you ask for another. A first-order loss at rate $k$ blows up when the step is above about $3.5 / k$ with the default solver, Tsit5 ($2 / k$ for Euler), as a diffusion scheme does past its limit. A tenth of $1 / k$, for the fastest $k$ in the system, is a good start. Halve it and see that nothing changes. Or let diffrax choose:
 
 ```python
 found = model.integrate(

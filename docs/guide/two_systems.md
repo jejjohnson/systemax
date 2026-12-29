@@ -5,14 +5,14 @@ Both models were tested on real records in GeoBench before they were written her
 | | Epidemic | Drug |
 |---|---|---|
 | The question | how many new flu cases, one to four weeks ahead? | what is the level in the blood of a person measured only a few times? |
-| Typical error | **0.86**, relative to the winter's own size | **0.84 mg/L** |
+| Typical error | **0.86**, on the logarithm of a week's cases | **0.84 mg/L** |
 | The rival | "the same as last week": 1.09 | the average of the other people: 1.14 mg/L |
 | Verdict | **passed** | **missed** |
 
 The code, the data and the scores are in [geobench #230](https://github.com/jejjohnson/geobench/pull/230).
 
 :::{warning} The drug missed its test
-Its average error is lower, and it came closer for 8 of the 12 people. But the gain is not steady: 0.11 with a spread of 0.58, and it is much worse for person 10. We didn't tune it to pass. Take it as a worked example and not as a tested tool, and never use it to choose a dose.
+Its average error is lower, and it came closer for 8 of the 12 people. But the gain is not steady: 0.11 with a spread of 0.58 from person to person (the share of the rival's squared error that is removed), and it is much worse for person 10. We didn't tune it to pass. Take it as a worked example and not as a tested tool, and never use it to choose a dose.
 :::
 
 The epidemic has a limit too. The usual course of past winters gives 0.81, which is better than the model. So it beats persistence and not climatology, in the words of a sea level forecast.
@@ -33,7 +33,7 @@ $$
 | `recovery` | $\gamma$ | 1/day | a measured curve: how long people stay infectious, taken as one average |
 | `pool` | $N$ | the unit of the cases | a scale: the confirmed cases if everyone who can fall ill does |
 
-What is observed is the new cases between one time and the next, $y_n = N (I_n + R_n - I_{n-1} - R_{n-1})$: whoever fell ill since the last count is ill now or over it.
+What is observed is the new cases between one time and the next, $y_n = N (I_n + R_n - I_{n-1} - R_{n-1})$: whoever fell ill since the last count is ill now or over it. It holds only while nobody leaves $R$.
 
 The ratio $R_0 = \beta / \gamma$ says how many people one ill person infects at the start. Below 1 there is no epidemic.
 

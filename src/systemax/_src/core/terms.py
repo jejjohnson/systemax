@@ -404,7 +404,7 @@ def build_diffrax_terms(
         A diffrax term suitable for ``diffrax.diffeqsolve``.
 
     Raises:
-        ValidationError: If ``term`` has no summands (e.g. the zero term).
+        ValidationError: If ``term`` has no summands.
     """
     explicit_part, implicit_part = partition(term)
 
@@ -415,7 +415,7 @@ def build_diffrax_terms(
         )
     single = explicit_part if explicit_part is not None else implicit_part
     if single is None:
-        raise ValidationError("'term' must have a summand, got the zero term")
+        raise ValidationError("'term' must have a summand, got none")
     return dfx.ODETerm(_TermVectorField(single, state_fn))
 
 

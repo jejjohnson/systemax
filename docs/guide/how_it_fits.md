@@ -53,9 +53,11 @@ usual = Epidemic(EpidemicParams(contact=0.6, recovery=0.4))
 model = Epidemic(usual.params, usual.flows + Flow("over", "well", forgetting))
 ```
 
+A new flow can change what an observation means. `new_cases` counts the change of `ill` and `over` together, so here it misses everyone who left `over`: such a model needs its own count, for example a stock of infections so far.
+
 ## What is left out
 
-- **Fitting.** `jax.grad` reaches every number of a model, and the optimisers are in argminax. A number that must stay put is [`frozen`](xref:api#systemax.core.frozen).
+- **Fitting.** `eqx.filter_grad` reaches every number of a model, and the optimisers are in argminax. A number that must stay put is [`frozen`](xref:api#systemax.core.frozen).
 - **Assimilation.** `step` moves a state forward by one window, as vardax and filterax need.
 - **Goals.** "Keep the ill below the number of beds" is a cost around the model, not a part of it.
 - **The Earth.** Anything on a grid stays in sesmax. `Term` and `Model` came from sesmax-core, which still has its own copy for now.
