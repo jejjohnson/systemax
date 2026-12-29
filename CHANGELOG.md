@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/jejjohnson/systemax/compare/v0.1.1...v0.1.2) (2026-12-29)
+
+
+### Features
+
+* **systems:** add a roast in the oven, with the rules arrhenius and exchange ([#14](https://github.com/jejjohnson/systemax/issues/14)) ([0289576](https://github.com/jejjohnson/systemax/commit/0289576efd650dc2780de22f71d964f3d4604cb5))
+
 ## [0.1.1](https://github.com/jejjohnson/systemax/compare/v0.1.0...v0.1.1) (2026-12-29)
 
 
