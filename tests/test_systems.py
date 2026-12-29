@@ -11,7 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from jaxtyping import Array
-from scipy.optimize import brentq
+from scipy import optimize
 
 from systemax.core import Flow, total
 from systemax.rules import first_order
@@ -46,7 +46,7 @@ def _weekly(params: EpidemicParams, ill: float = 0.02) -> Array:
 
 
 def test_the_drug_follows_its_exact_solution() -> None:
-    """B(t) = D kₐ (exp(−kₑ t) − exp(−kₐ t)) / (kₐ − kₑ)."""
+    """B(t) = D k_a (exp(−k_e t) − exp(−k_a t)) / (k_a − k_e)."""
     exact = 4.02 * 1.5 / 1.42 * (jnp.exp(-0.08 * HOURS) - jnp.exp(-1.5 * HOURS))
     found = _levels(DrugParams(absorption=1.5, loss=0.08, volume=0.5))
     np.testing.assert_allclose(found, exact / 0.5, rtol=1e-6, atol=1e-12)
@@ -58,7 +58,10 @@ def test_the_epidemic_ends_at_its_known_size() -> None:
     params = EpidemicParams(contact=0.6, recovery=0.4)
     model = Epidemic(params)
     end = model.integrate(model.start(1e-7), 0.0, 600.0, 0.25).ys
-    size = brentq(lambda z: 1.0 - z - np.exp(-1.5 * z), 0.1, 0.9, xtol=1e-14)
+    # 1 − z − exp(−R₀ z) = 0
+    size = optimize.brentq(
+        lambda share: 1.0 - share - np.exp(-1.5 * share), 0.1, 0.9, xtol=1e-14
+    )
     np.testing.assert_allclose(end.over[-1], size, rtol=1e-5)
     assert end.ill[-1] < 1e-7
 
@@ -66,7 +69,7 @@ def test_the_epidemic_ends_at_its_known_size() -> None:
 def test_an_epidemic_needs_r0_above_one() -> None:
     params = EpidemicParams(contact=0.3, recovery=0.4)
     model = Epidemic(params)
-    assert jnp.allclose(model.reproduction_number, 0.75)
+    assert jnp.allclose(model.reproduction_number, 0.75, rtol=1e-12)
     found = model.integrate(
         model.start(0.01), 0.0, 42.0, 0.25, saveat=dfx.SaveAt(ts=WEEKS)
     )
@@ -123,7 +126,8 @@ def test_nothing_is_made_or_lost(model: Any, start: Any) -> None:
 
 def test_the_pool_only_scales_what_is_seen() -> None:
     seen = _weekly(EpidemicParams(0.55, 0.4, pool=300.0))
-    np.testing.assert_allclose(seen, 300.0 * _weekly(EpidemicParams(0.55, 0.4)))
+    alone = _weekly(EpidemicParams(0.55, 0.4))
+    np.testing.assert_allclose(seen, 300.0 * alone, rtol=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -135,8 +139,9 @@ def test_the_pool_only_scales_what_is_seen() -> None:
     ids=["epidemic", "drug"],
 )
 def test_the_gradient_agrees_with_finite_differences(observe: Any, params: Any) -> None:
-    def cost(p: Any) -> Array:
-        return jnp.sum(observe(p) ** 2)
+    def cost(candidate: Any) -> Array:
+        # 𝒥(θ) = ∑_i y_i(θ)²
+        return jnp.sum(observe(candidate) ** 2)
 
     leaves, form = jax.tree.flatten(eqx.filter_grad(cost)(params))
     values = jax.tree.leaves(params)
@@ -145,14 +150,20 @@ def test_the_gradient_agrees_with_finite_differences(observe: Any, params: Any) 
         step = 1e-5 * values[i]
         up, down = list(values), list(values)
         up[i], down[i] = values[i] + step, values[i] - step
-        expected = (cost(form.unflatten(up)) - cost(form.unflatten(down))) / (2 * step)
+        rise = cost(form.unflatten(up)) - cost(form.unflatten(down))
+        # ∂𝒥/∂θ_i ≈ (𝒥(θ_i + h) − 𝒥(θ_i − h)) / (2 h)
+        expected = rise / (2 * step)
         np.testing.assert_allclose(slope, expected, rtol=1e-5)
 
 
 def test_many_people_at_once() -> None:
     loss = jnp.array([0.06, 0.08, 0.1])
-    many = eqx.filter_jit(jax.vmap(lambda k: _levels(DrugParams(1.5, k, 0.5))))(loss)
-    alone = jnp.stack([_levels(DrugParams(1.5, k, 0.5)) for k in loss])
+
+    def levels(one_loss: Array) -> Array:
+        return _levels(DrugParams(absorption=1.5, loss=one_loss, volume=0.5))
+
+    many = eqx.filter_jit(jax.vmap(levels))(loss)
+    alone = jnp.stack([levels(one_loss) for one_loss in loss])
     np.testing.assert_allclose(many, alone, rtol=1e-12)
 
 
@@ -167,7 +178,7 @@ def test_a_process_is_added_as_a_flow() -> None:
     model = Epidemic(params, usual.flows + Flow("over", "well", _forgetting))
     start = usual.start(0.01)
     end = model.integrate(start, 0.0, 3000.0, 0.5, max_steps=10_000).ys
-    # At rest S = 1/R₀ = 2/3, and I = (1 − S) · 0.01 / (0.4 + 0.01).
+    # at rest S = 1/R₀ = 2/3, and I = 0.01 (1 − S) / (0.4 + 0.01)
     np.testing.assert_allclose(end.well[-1], 2 / 3, rtol=1e-6)
     np.testing.assert_allclose(end.ill[-1], 0.01 / 0.41 / 3, rtol=1e-6)
 
@@ -181,5 +192,20 @@ def test_new_cases_are_the_infections_of_the_week() -> None:
     ).ys
     rate = np.asarray(300.0 * 0.6 * states.well * states.ill)
     weekly = [np.trapezoid(rate[i : i + 701], dx=0.01) for i in range(0, 2800, 700)]
-    seen = model.new_cases(jax.tree.map(lambda x: x[::700], states))
+    seen = model.new_cases(jax.tree.map(lambda leaf: leaf[::700], states))
     np.testing.assert_allclose(seen, weekly, rtol=1e-5)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [Epidemic(EpidemicParams(0.6, 0.4)), Drug(DrugParams(1.5, 0.08, 0.5))],
+    ids=["epidemic", "drug"],
+)
+def test_the_start_keeps_the_precision_of_an_array(model: Any) -> None:
+    """The tests run in float64, which a float32 array must not become."""
+    single = model.start(jnp.asarray(0.25, dtype=jnp.float32))
+    assert {leaf.dtype for leaf in jax.tree.leaves(single)} == {jnp.dtype("float32")}
+    # anything else takes the default precision, a whole number included
+    for number in (0.25, 1):
+        leaves = jax.tree.leaves(model.start(number))
+        assert {leaf.dtype for leaf in leaves} == {jnp.dtype("float64")}

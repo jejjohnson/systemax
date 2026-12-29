@@ -9,7 +9,7 @@ import diffrax as dfx
 import equinox as eqx
 import jax.numpy as jnp
 import paramax
-from jaxtyping import Array
+from jaxtyping import Array, Float
 
 from systemax.core import Flow, FlowModel, Params, State, Term, as_parameter
 from systemax.rules import first_order
@@ -17,8 +17,8 @@ from systemax.rules import first_order
 
 # --- the stocks: heat above the room's, in kJ ---
 class CoffeeState(State):
-    cup: Array
-    room: Array
+    cup: Float[Array, "*batch"]
+    room: Float[Array, "*batch"]
 
 
 # --- the numbers ---

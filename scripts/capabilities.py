@@ -29,7 +29,6 @@ settings are yours to fill in:
 
 from __future__ import annotations
 
-import argparse
 import importlib
 import importlib.metadata
 import inspect
@@ -41,6 +40,9 @@ import types
 import typing
 from collections import defaultdict
 from pathlib import Path
+
+import cyclopts
+from loguru import logger
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -298,30 +300,42 @@ def stale(current: str, text: str) -> bool:
     return current.partition(UPSTREAM_MARKER)[0] != text.partition(UPSTREAM_MARKER)[0]
 
 
-def main() -> int:
-    """Rewrite the index, or with ``--check`` fail if it is stale."""
-    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    parser.add_argument("--check", action="store_true", help="fail if stale")
-    args = parser.parse_args()
+app = cyclopts.App(help=(__doc__ or "").splitlines()[0], result_action="return_value")
+
+
+@app.default
+def main(*, check: bool = False) -> int:
+    """Rewrite the index, or check that it is current.
+
+    Args:
+        check: Report a stale index instead of rewriting it.
+
+    Returns:
+        ``0`` when the index is current or was written, ``1`` when ``check``
+        finds it stale or a name is bound to two objects.
+    """
     text = render()
     status = 0
     _, clashes = collect()
     if clashes:
-        print("Names bound to different objects in two homes:")
-        print("\n".join(f"  {c}" for c in clashes))
-        print("Rename one, or add it to ALLOWED_SHARED_NAMES with a reason.")
+        logger.error(
+            "names bound to different objects in two homes: {}. Rename one, or add "
+            "it to ALLOWED_SHARED_NAMES with a reason.",
+            "; ".join(clashes),
+        )
         status = 1
-    if args.check:
+    if check:
         current = INDEX.read_text(encoding="utf-8") if INDEX.exists() else ""
         if stale(current, text):
-            rel = INDEX.relative_to(ROOT)
-            print(f"{rel} is stale; run `uv run poe capabilities`")
+            logger.error(
+                "{} is stale: run `uv run poe capabilities`", INDEX.relative_to(ROOT)
+            )
             status = 1
     else:
         INDEX.write_text(text, encoding="utf-8")
-        print(f"wrote {INDEX.relative_to(ROOT)}")
+        logger.success("wrote {}", INDEX.relative_to(ROOT))
     return status
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(app())

@@ -18,19 +18,17 @@ from jaxtyping import ArrayLike, PyTree
 from systemax._src.core.terms import Term, build_diffrax_terms
 
 
-#: Contract methods that read model parameters, and so must see them
-#: unwrapped. :meth:`Model.__init_subclass__` wraps whichever of
-#: these a subclass defines.
+# The methods that read the parameters, and so must see them unwrapped.
+# ``Model.__init_subclass__`` wraps those that a subclass defines.
 _UNWRAPPED_METHODS = ("vector_field", "diagnose", "apply_boundary_conditions")
 
 
 def _unwrapping(implementation: Callable[..., Any]) -> Callable[..., Any]:
-    """Wrap a contract method so it runs against unwrapped parameters."""
+    """A method of a model that sees the parameters unwrapped."""
 
     @functools.wraps(implementation)
     def wrapper(self, *args: Any, **kwargs: Any) -> Any:
-        # Call the raw implementation on the unwrapped model rather
-        # than the method, which would re-enter this wrapper.
+        # the raw function: the method would come back to this wrapper
         return implementation(paramax.unwrap(self), *args, **kwargs)
 
     vars(wrapper)["_unwraps_parameters"] = True
@@ -38,15 +36,33 @@ def _unwrapping(implementation: Callable[..., Any]) -> Callable[..., Any]:
 
 
 class RightHandSide(eqx.Module):
-    """A model's right-hand side, as a pytree the transforms can see through.
+    """A model's right-hand side dx/dt = f(t, x; θ), as a pytree.
 
-    It unwraps the parameters and applies the boundary conditions, then calls
-    ``vector_field``: what a solver integrates. A closure would hide the model's
-    leaves from ``eqx.filter_grad``, and as a new function in every call it would
-    miss diffrax's compile cache.
+    It is what a solver integrates. A closure would hide the model's leaves from
+    ``eqx.filter_grad``, and as a new function in every call it would miss
+    diffrax's compile cache.
+
+    Algorithm:
+        1. Unwrap the parameters θ.
+        2. Apply the boundary conditions to the state x.
+        3. Evaluate ``vector_field``.
 
     Args:
         model: The model.
+
+    Examples:
+        >>> import jax.numpy as jnp
+        >>> from systemax.core import RightHandSide, total
+        >>> from systemax.systems import Drug, DrugParams
+        >>> model = Drug(DrugParams(absorption=1.5, loss=0.08, volume=0.5))
+        >>> change = RightHandSide(model)(0.0, model.start(4.0))
+        >>> bool(jnp.allclose(change.blood, 6.0))
+        True
+
+        What leaves the gut enters the blood:
+
+        >>> bool(total(change) == 0.0)
+        True
     """
 
     model: Any
@@ -60,7 +76,12 @@ class RightHandSide(eqx.Module):
 
 
 class _SaveWithBoundaries(eqx.Module):
-    """A diffrax ``SaveAt(fn=...)`` that sees the state's boundary conditions."""
+    """What to save, from a state with its boundary conditions.
+
+    Args:
+        model: The model, whose conditions are applied.
+        fn: The function that a ``diffrax.SaveAt`` saves.
+    """
 
     model: Any
     fn: Callable[[Any, PyTree, Any], PyTree]
@@ -74,13 +95,17 @@ def _with_boundaries(saveat: dfx.SaveAt, model: Any) -> dfx.SaveAt:
     """``saveat``, saving states with the model's boundary conditions."""
 
     def wrap(sub: dfx.SubSaveAt) -> dfx.SubSaveAt:
-        return eqx.tree_at(lambda s: s.fn, sub, _SaveWithBoundaries(model, sub.fn))
+        save = _SaveWithBoundaries(model, sub.fn)
+        return eqx.tree_at(lambda old: old.fn, sub, save)
 
     subs = jtu.tree_map(
-        wrap, saveat.subs, is_leaf=lambda x: isinstance(x, dfx.SubSaveAt)
+        wrap, saveat.subs, is_leaf=lambda leaf: isinstance(leaf, dfx.SubSaveAt)
     )
     return eqx.tree_at(
-        lambda s: s.subs, saveat, subs, is_leaf=lambda x: x is None or x is saveat.subs
+        lambda old: old.subs,
+        saveat,
+        subs,
+        is_leaf=lambda leaf: leaf is None or leaf is saveat.subs,
     )
 
 
@@ -101,23 +126,45 @@ def _as_time(t: Any) -> Any:
 class Model(eqx.Module):
     """The contract every model keeps, so that one solver runs them all.
 
+    dx/dt = f(t, x; θ)
+
     diffrax, ``jax.grad`` and the assimilation libraries (vardax, filterax) see
-    this interface and never the system behind it.
+    this interface and never the system behind it. A subclass gives
+    ``vector_field``, the right-hand side f, and ``apply_boundary_conditions``.
 
-    Subclasses must implement:
-        - ``vector_field``: the right-hand side of the ODE/PDE
-        - ``apply_boundary_conditions``: boundary enforcement
+    A constrained parameter, such as a ``paramax`` wrapper or a
+    ``Reparametrised(...).parameter`` of ``gauss_flows_maps.reparam``, acts as
+    its plain value in every way of calling the model: it is unwrapped on the
+    way into ``vector_field``, ``diagnose`` and ``apply_boundary_conditions``.
+    That happens in each call and not once at the start, so that the gradient
+    reaches the *stored*, unconstrained value.
 
-    Constrained parameters (built with ``gauss_flows_maps.reparam``'s
-    ``Reparametrised(...).parameter``) are unwrapped
-    on the way into ``vector_field`` and ``diagnose``, so a constrained
-    model behaves exactly like its plain equivalent however it is
-    called — through ``integrate``, through ``build_terms``, or by
-    evaluating the right-hand side directly, which is what the
-    differentiable-model tooling does. Unwrapping happens per call
-    rather than once up front so that gradients flow to the *stored*
-    unconstrained values, and it is a no-op for a model whose
-    parameters are plain arrays.
+    Examples:
+        A stock that decays, x(t) = x(0) exp(−k t):
+
+        >>> import jax.numpy as jnp
+        >>> import paramax
+        >>> from jaxtyping import Array, Float
+        >>> from systemax.core import Model
+        >>> class Decay(Model):
+        ...     rate: Float[Array, ""] | paramax.AbstractUnwrappable
+        ...
+        ...     def vector_field(self, t, state, args=None):
+        ...         return -self.rate * state
+        ...
+        ...     def apply_boundary_conditions(self, state):
+        ...         return state
+        >>> model = Decay(rate=jnp.array(0.5))
+        >>> later = model.step(jnp.array([4.0, 1.0]), 0.1)
+        >>> bool(jnp.allclose(later, jnp.array([4.0, 1.0]) * jnp.exp(-0.05)))
+        True
+
+        A rate kept positive by an exponential acts as its plain value:
+
+        >>> rate = paramax.Parameterize(jnp.exp, jnp.log(0.5))
+        >>> change = Decay(rate=rate).vector_field(0.0, jnp.array(4.0))
+        >>> bool(jnp.allclose(change, -2.0))
+        True
     """
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
@@ -134,27 +181,38 @@ class Model(eqx.Module):
     def vector_field(
         self, t: ArrayLike, state: PyTree, args: PyTree | None = None
     ) -> PyTree:
-        """Compute the right-hand side (tendency) of the ODE/PDE.
+        """The right-hand side f(t, x; θ), with the arguments diffrax gives.
 
-        This method is diffrax-compatible and can be wrapped in an
-        ``ODETerm`` for time integration.
+        Args:
+            t: The time t.
+            state: The state x.
+            args: What else the right-hand side reads, or None.
+
+        Returns:
+            The change dx/dt, a pytree with the structure of ``state``.
         """
         ...
 
     @abc.abstractmethod
     def apply_boundary_conditions(self, state: PyTree) -> PyTree:
-        """Apply boundary conditions to the state."""
+        """The state with its boundary conditions.
+
+        Args:
+            state: The state x of one time.
+
+        Returns:
+            The state, with the same structure.
+        """
         ...
 
     def build_terms(self) -> dfx.AbstractTerm:
-        """Build diffrax term(s) for integration.
+        """What diffrax integrates: one ``ODETerm`` of the `RightHandSide`.
 
-        The default wraps ``vector_field`` in an ``ODETerm``, applying
-        boundary conditions to the state before each RHS evaluation.
-        Override for SDE (``MultiTerm``) or IMEX splitting.
+        Override it to split the right-hand side, or to add noise.
 
-        Constrained parameters are reconstituted per evaluation — see
-        the class docstring.
+        Returns:
+            A diffrax term that applies the boundary conditions and unwraps the
+            parameters in every evaluation.
         """
         return dfx.ODETerm(RightHandSide(self))
 
@@ -164,27 +222,37 @@ class Model(eqx.Module):
         t0: ArrayLike,
         t1: ArrayLike,
         dt: ArrayLike | None,
-        **kw,
+        **kw: Any,
     ) -> dfx.Solution:
-        """Forward integration using diffrax.
+        """The states from t₀ to t₁, integrated by diffrax.
 
-        Boundary conditions are applied to ``state0`` before starting,
-        enforced at every RHS evaluation via ``build_terms``, and applied to
-        every state that is saved, so ``diagnose`` may read the ghost cells of
-        what this returns. Between two steps the integrator does not apply them.
+        x(t₁) = x(t₀) + ∫ f(t, x; θ) dt, from t₀ to t₁
 
         Repeated calls compile once: with the same model structure, state
         shapes, solver and controller, a call at other times or with other
         values of the parameters reuses the compiled solve.
 
+        Algorithm:
+            1. Apply the boundary conditions to the first state.
+            2. Step from t₀ to t₁, with the boundary conditions applied in every
+               evaluation of the right-hand side, but not between two steps.
+            3. Apply them to every state that is saved, so that ``diagnose`` may
+               read the ghost cells of what this returns.
+
         Args:
-            state0: Initial state.
-            t0: Start time.
-            t1: End time.
-            dt: The time step, or the first one of an adaptive controller, which
-                may choose it itself when this is None.
-            **kw: Passed to ``diffrax.diffeqsolve``. Supports
-                ``solver``, ``saveat``, ``stepsize_controller``.
+            state0: The first state, x(t₀).
+            t0: The first time, t₀.
+            t1: The last time, t₁.
+            dt: The time step Δt, or the first one of an adaptive controller,
+                which may choose it itself when this is None.
+            **kw: Passed to ``diffrax.diffeqsolve``. The defaults are
+                ``solver=Tsit5()``, ``saveat=SaveAt(t1=True)`` and
+                ``stepsize_controller=ConstantStepSize()``.
+
+        Returns:
+            The diffrax solution. Its ``ys`` has the structure of ``state0``,
+            with the saved times along the first axis, unless ``saveat`` saves
+            something else.
         """
         state0 = self.apply_boundary_conditions(state0)
         solver = kw.pop("solver", dfx.Tsit5())
@@ -204,7 +272,7 @@ class Model(eqx.Module):
         )
         if bare_save:
             filled = jax.vmap(self.apply_boundary_conditions)(solution.ys)
-            solution = eqx.tree_at(lambda s: s.ys, solution, filled)
+            solution = eqx.tree_at(lambda old: old.ys, solution, filled)
         return solution
 
     def step(
@@ -213,98 +281,101 @@ class Model(eqx.Module):
         dt: ArrayLike,
         *,
         t0: ArrayLike = 0.0,
-        **kw,
+        **kw: Any,
     ) -> PyTree:
-        """Advance ``state`` by one increment ``dt`` and return the new state.
+        """The state one step later, x(t₀ + Δt).
 
-        A default ``dt`` is left to the caller, since a bare model has no
-        step of its own.
-
-        Unlike :meth:`integrate`, which returns a diffrax ``Solution``
-        with a leading time axis, ``step`` returns a bare state
-        pytree with the same structure as ``state``.
+        Unlike `integrate`, it returns a bare state, with no time axis. The step
+        has no default, since a bare model has none of its own.
 
         Args:
-            state: Current state pytree.
-            dt: Increment to advance by. Used as both the integration
-                window (``t0 -> t0 + dt``) and the initial solver step.
-            t0: Absolute start time of the step. Autonomous models can
-                ignore it; models with time-dependent forcing should
-                thread it through. Defaults to ``0.0``.
-            **kw: Forwarded to :meth:`integrate` (e.g. ``solver``,
-                ``stepsize_controller``).
+            state: The state x(t₀).
+            dt: The step Δt, both the length of the window and the solver's own
+                step.
+            t0: The time t₀, for a model whose right-hand side reads it.
+            **kw: Passed to `integrate`, such as ``solver``.
 
         Returns:
-            The state advanced to ``t0 + dt``.
+            The state x(t₀ + Δt), with the structure of ``state``.
         """
-        sol = self.integrate(
+        # t₁ = t₀ + Δt
+        t1 = t0 + dt
+        solution = self.integrate(
             state,
             t0=t0,
-            t1=t0 + dt,
+            t1=t1,
             dt=dt,
             saveat=dfx.SaveAt(t1=True),
             **kw,
         )
-        # ``SaveAt(t1=True)`` stacks a length-1 leading time axis onto
-        # every leaf; drop it to recover a bare state pytree.
-        return jtu.tree_map(lambda leaf: leaf[-1], sol.ys)
+        # ``SaveAt(t1=True)`` saves one time, along a first axis of length one
+        return jtu.tree_map(lambda leaf: leaf[-1], solution.ys)
 
     def diagnose(self, state: PyTree) -> PyTree:
-        """Compute on-demand diagnostics from state.
+        """What else can be computed from a state, by name. Nothing by default.
 
-        Override to return the quantities by name.
+        An override reads plain parameters: constrained ones are unwrapped
+        before the call.
 
-        Overrides read plain parameters: constrained ones are unwrapped
-        before the call, here and through :meth:`diagnostics`.
+        Args:
+            state: The state x of one time.
+
+        Returns:
+            The quantities, by name.
         """
         return {}
 
     def diagnostics(self, state: PyTree) -> PyTree:
-        """Diagnostics with constrained parameters reconstituted.
+        """What `diagnose` returns, on a model with its parameters unwrapped.
 
-        It applies
-        ``paramax.unwrap`` first, so a model carrying wrapped
-        parameters reports the same diagnostics as the equivalent model
-        carrying plain arrays. A no-op for unwrapped models.
+        Args:
+            state: The state x of one time.
+
+        Returns:
+            The quantities, by name.
         """
         return paramax.unwrap(self).diagnose(state)
 
     @property
     def state_signature(self) -> None:
-        """No named-dimension signature: states are bare pytrees.
+        """None: a state is a bare pytree, with no named dimensions.
 
-        Part of the :class:`pipekit_cycle.ForwardModel` contract (``step``,
-        ``dt``, ``state_signature``). ``None`` means the model does not
-        advertise a shape/dtype signature; structural, no pipekit import.
-        Override to return a ``pipekit_ops.Signature`` if a model tracks named
-        dimensions.
+        It is part of the contract of ``pipekit_cycle.ForwardModel`` (``step``,
+        ``dt``, ``state_signature``), kept here without importing pipekit. A
+        model that names its dimensions overrides it with a
+        ``pipekit_ops.Signature``.
         """
         return None
 
 
 class TermModel(Model):
-    """A :class:`Model` whose RHS is an assembled :class:`Term` tree.
+    """A model whose right-hand side is a tree of terms.
 
-    Instead of hand-writing ``vector_field``, a ``TermModel`` carries a
-    composed term (a :class:`Sum` of physics
-    contributions). ``vector_field`` evaluates the tree, and
-    ``build_terms`` delegates to
-    :func:`build_diffrax_terms`, which returns a
-    :class:`diffrax.MultiTerm` when the tree mixes explicit and implicit
-    summands — so an IMEX solver can route each physics term through the
-    appropriate stage.
+    dx/dt = ∑_i f_i(t, x; θ)
 
-    Subclasses still own ``apply_boundary_conditions``. The base
-    implementation here is a pass-through; override it to enforce BCs.
+    When the tree mixes explicit and implicit terms, an IMEX solver steps each
+    with its own stage. The boundary conditions do nothing here; a subclass
+    overrides ``apply_boundary_conditions`` to give its own.
 
     Args:
-        terms: The assembled right-hand-side term tree.
+        terms: The tree of terms f_i, put together with ``+``, ``*`` and ``@``.
 
-    Example::
+    Examples:
+        A decay and a push that balance at x = 3:
 
-        rhs = AdvectionTerm(grid) + diffusivity * DiffusionTerm(grid)
-        model = MyTermModel(terms=rhs)
-        sol = model.integrate(state0, t0=0.0, t1=1.0, dt=0.01)
+        >>> import jax.numpy as jnp
+        >>> from systemax.core import TermFn, TermModel, implicit
+        >>> decay = TermFn(lambda t, state, args: -state)
+        >>> push = TermFn(lambda t, state, args: jnp.ones_like(state))
+        >>> model = TermModel(terms=decay + 3.0 * push)
+        >>> bool(jnp.allclose(model.vector_field(0.0, jnp.array(3.0)), 0.0))
+        True
+
+        With an implicit decay, diffrax gets two parts, for an IMEX solver:
+
+        >>> stiff = TermModel(terms=implicit(decay) + 3.0 * push)
+        >>> type(stiff.build_terms()).__name__
+        'MultiTerm'
     """
 
     terms: Term
@@ -312,20 +383,28 @@ class TermModel(Model):
     def vector_field(
         self, t: ArrayLike, state: PyTree, args: PyTree | None = None
     ) -> PyTree:
-        """Evaluate the assembled term tree at ``(t, state, args)``."""
+        """The sum of the terms, ∑_i f_i(t, x; θ).
+
+        Args:
+            t: The time t.
+            state: The state x.
+            args: What else the terms read, or None.
+
+        Returns:
+            The change dx/dt, a pytree with the structure of ``state``.
+        """
         return self.terms(t, state, args)
 
     def apply_boundary_conditions(self, state: PyTree) -> PyTree:
-        """Pass-through by default; override to enforce boundary conditions."""
+        """The state as it is, until a subclass gives its own conditions."""
         return state
 
     def build_terms(self) -> dfx.AbstractTerm:
-        """Build IMEX-aware diffrax terms from the term tree.
+        """What diffrax integrates, split by kind with `build_diffrax_terms`.
 
-        Boundary conditions are applied before each term-tree evaluation,
-        mirroring :meth:`Model.build_terms`. The explicit / implicit
-        split (when present) is preserved so an IMEX solver integrates
-        each part with the appropriate stage.
+        Returns:
+            One diffrax term, or two for an IMEX solver. Each applies the
+            boundary conditions in every evaluation, as `Model.build_terms` does.
         """
         model = paramax.unwrap(self)
         return build_diffrax_terms(

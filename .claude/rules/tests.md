@@ -16,7 +16,7 @@ Most rules here are tests, so CI tells you when one breaks. Read a test's docstr
 | `--doctest-modules` on `src/systemax` (`addopts`) | Every docstring `Examples:` block runs and prints what it says |
 | `tests/test_layout.py` | Rules and core import no system, one system imports no other, and importing the package loads no Earth library |
 | `tests/test_flows.py` | What leaves one stock enters the other, over any number of boxes and times |
-| `tests/test_rules.py` | Each rule is its formula, and so are its slopes |
+| `tests/test_rules.py` | Each rule is its formula, for drawn numbers too; its slopes agree with central differences, and `jit` and `vmap` with a loop |
 | `tests/test_systems.py` | Each system against its known solution, GeoBench's own code, finite differences and `vmap`; nothing is made or lost |
 | `tests/test_compile_once.py` | A second run at other times or with other numbers does not compile again |
 | `tests/test_terms.py`, `tests/test_model.py` | The parts that came from sesmax-core |
@@ -61,7 +61,7 @@ A proof holds for every value of the arrays, where a test holds for the ones it 
 
 ## Tests that assert on random draws
 
-Nothing here draws a random number yet.
+Only hypothesis draws numbers here, in `tests/test_rules.py` and `tests/test_flows.py`: it reports the numbers of a failure, so nothing needs a seed.
 
 - **Incidental randomness** (any draw would do): seed it (`random.Random(0)`, `numpy.random.default_rng(0)`, a fixed key) so a failure reproduces.
 - **Sampling behaviour under test** (a Monte Carlo estimate, a statistical property): bound the statistic by its own sampling distribution (a number of standard errors, a test's p-value floor), not by a tolerance tuned on one draw, and say in a comment where the bound comes from.

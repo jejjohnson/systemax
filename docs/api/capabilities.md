@@ -25,36 +25,36 @@ current).
 |---|---|---|
 | `Flow` | class | An amount that leaves one stock and enters another. |
 | `FlowModel` | class | A model made of flows, with the parameters their rates read. |
-| `total` | function | The sum of all stocks, which flows between them never change. |
+| `total` | function | The sum of all stocks, ∑_s x_s, which flows between them never change. |
 
 ### What every model offers: a right-hand side, and its integration in time. (`systemax._src.core.model`)
 
 | Name | Kind | What it does |
 |---|---|---|
 | `Model` | class | The contract every model keeps, so that one solver runs them all. |
-| `RightHandSide` | class | A model's right-hand side, as a pytree the transforms can see through. |
-| `TermModel` | class | A :class:`Model` whose RHS is an assembled :class:`Term` tree. |
+| `RightHandSide` | class | A model's right-hand side dx/dt = f(t, x; θ), as a pytree. |
+| `TermModel` | class | A model whose right-hand side is a tree of terms. |
 
 ### The terms of a right-hand side, and how they add up. (`systemax._src.core.terms`)
 
 | Name | Kind | What it does |
 |---|---|---|
-| `Compose` | class | Operator composition: ``Compose(outer, inner)(state) = outer(inner(state))``. |
-| `Scaled` | class | A term multiplied by a scalar coefficient. |
-| `Sum` | class | Additive composition of terms: ``sum_i terms[i](t, state, args)``. |
-| `Term` | class | A single additive contribution to a model right-hand side. |
-| `TermFn` | class | Adapt a plain callable into a :class:`Term`. |
+| `Compose` | class | One term applied to what another returns, f(t, g(t, x; θ); θ). |
+| `Scaled` | class | A term times a number, c f(t, x; θ). |
+| `Sum` | class | The sum of terms, ∑_i f_i(t, x; θ). |
+| `Term` | class | One contribution f(t, x; θ) to a right-hand side dx/dt. |
+| `TermFn` | class | A plain function as a `Term`, f(t, x; θ) = fn(t, x, θ). |
 | `add_fields` | function | ``left + right`` for one field of a state. |
-| `build_diffrax_terms` | function | Build the diffrax term object for ``term``, IMEX-aware. |
-| `explicit` | function | Tag ``term`` for the explicit stage of an IMEX integrator. |
-| `implicit` | function | Tag ``term`` for the implicit stage of an IMEX integrator. |
-| `partition` | function | Split ``term`` into ``(explicit, implicit)`` sub-terms by kind. |
+| `build_diffrax_terms` | function | The diffrax term of a term, split in two when its kinds are mixed. |
+| `explicit` | function | Mark a term for the explicit stage of an IMEX solver. |
+| `implicit` | function | Mark a term for the implicit stage of an IMEX solver. |
+| `partition` | function | Split a term into its explicit and its implicit part, f = f_ex + f_im. |
 
 ### What a model holds: its stocks and its parameters. (`systemax._src.core.types`)
 
 | Name | Kind | What it does |
 |---|---|---|
-| `Params` | class | The numbers a system's rates read, one field each. |
+| `Params` | class | The numbers θ that a system's rates read, one field each. |
 | `State` | class | The stocks of a system, one field each. |
 | `as_parameter` | function | A number as an array, and a ``paramax`` wrapper as it is. |
 | `frozen` | function | Hide a parameter from gradients while keeping it a runtime value. |

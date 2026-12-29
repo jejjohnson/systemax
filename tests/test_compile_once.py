@@ -14,7 +14,7 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 import pytest
-from jaxtyping import Array
+from jaxtyping import Array, Float
 
 from systemax.core import Model, State, Term, TermModel, implicit
 
@@ -23,11 +23,11 @@ TRACES: list[str] = []
 
 
 class DecayState(State):
-    x: Array
+    x: Float[Array, "*batch"]
 
 
 class Decay(Model):
-    rate: Array
+    rate: Float[Array, ""]
 
     def vector_field(self, t: float, state: Any, args: Any = None) -> DecayState:
         TRACES.append("decay")
@@ -38,7 +38,7 @@ class Decay(Model):
 
 
 class DecayTerm(Term):
-    rate: Array
+    rate: Float[Array, ""]
 
     def __call__(self, t: float, state: Any, args: Any = None) -> DecayState:
         TRACES.append("term")
@@ -77,8 +77,8 @@ def test_a_second_call_does_not_trace(case: str) -> None:
     state = DecayState(x=jnp.ones(3))
     build().integrate(state, t0=0.0, t1=0.1, dt=0.01, **settings)
     TRACES.clear()
-    for k in range(1, 4):
-        t0 = 0.1 * k
+    for window in range(1, 4):
+        t0 = 0.1 * window
         build().integrate(state, t0=t0, t1=t0 + 0.1, dt=0.01, **settings)
     assert TRACES == []
 
@@ -88,7 +88,7 @@ def test_another_parameter_does_not_trace() -> None:
     model = _decay()
     first = model.step(state, 0.1)
     TRACES.clear()
-    faster = eqx.tree_at(lambda m: m.rate, model, jnp.asarray(2.0))
+    faster = eqx.tree_at(lambda old: old.rate, model, jnp.asarray(2.0))
     second = faster.step(state, 0.1, t0=0.3)
     assert TRACES == []
     assert bool((second.x < first.x).all())
@@ -101,8 +101,8 @@ def test_the_answer_is_diffrax_s_own(case: str) -> None:
     model = build()
     state = DecayState(x=jnp.ones(3))
 
-    def closure(t: Any, y: Any, args: Any) -> Any:
-        return model.vector_field(t, y, args)
+    def closure(t: Any, state: Any, args: Any) -> Any:
+        return model.vector_field(t, state, args)
 
     expected = dfx.diffeqsolve(
         dfx.ODETerm(closure), dfx.Tsit5(), t0=0.0, t1=0.3, dt0=0.01, y0=state

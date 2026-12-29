@@ -15,7 +15,7 @@ Each foundation brings a rule. Breaking one runs fine on your example and fails 
 | **Equinox** | `State`, `Params`, `Term`, `Model` as pytrees | Numbers are leaves, so `eqx.filter_grad` reaches them; names of stocks are static fields. Transform a model with the `eqx.filter_*` functions, since it also holds functions. |
 | **diffrax** | `Model.integrate`, the implicit / explicit split | Give times as they are: `integrate` turns them into arrays, so another window does not compile again. A rate is a function at the top of a module, for the same reason. |
 | **paramax** | `frozen`, constrained parameters | `Model` unwraps before `vector_field`; a new method that reads `self.params` calls `paramax.unwrap(self.params)`. |
-| **jaxtyping** | array annotations, checked in the tests by an import hook | A number that may be a Python float or an array is an `ArrayLike`; what comes back is an `Array`. |
+| **jaxtyping** | array annotations, checked in the tests by an import hook | A number that may be a Python float or an array is an `ArrayLike`; what comes back is an `Array`. Both name their dims: `"*batch"` stands for any number of boxes, people or times, and `"*#batch"` for inputs that broadcast. |
 | **pytest + `--doctest-modules`** | the suite and every docstring `Examples:` block | An example's expected output is what the code prints. |
 
 ## Reuse before you write
@@ -78,4 +78,4 @@ Its JAX/Equinox rules apply when the package uses JAX: logic under `pkg/_src/` w
 
 Two departures from `python-style`, on purpose: every error inherits the closest standard exception as well as the package base, and the names of the stocks are plain words (`well`, `ill`, `over`), with the symbols only in the docstring's equation.
 
-**CLIs and scripts** use `cyclopts` for arguments and `loguru` for output; never argparse, click, typer, progress `print`s or stdlib `logging`. For a repo script they are in the `dev` group already; for a package CLI they are runtime dependencies and need the usual discussion. One exception remains: `scripts/capabilities.py` still uses `argparse` and `print`; move it over when you next change it (`scripts/build_docs.py` shows the pattern: a `cyclopts.App` with `@app.default`, and `loguru` for every message).
+**CLIs and scripts** use `cyclopts` for arguments and `loguru` for output; never argparse, click, typer, progress `print`s or stdlib `logging`. For a repo script they are in the `dev` group already; for a package CLI they are runtime dependencies and need the usual discussion. `scripts/build_docs.py` shows the pattern: a `cyclopts.App` with `@app.default`, and `loguru` for every message.

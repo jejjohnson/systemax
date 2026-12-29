@@ -9,7 +9,8 @@ import jax
 import jax.numpy as jnp
 import paramax
 import pytest
-from jaxtyping import Array
+from hypothesis import given, strategies as st
+from jaxtyping import Array, Float
 
 from systemax import ValidationError
 from systemax.core import (
@@ -26,8 +27,8 @@ from systemax.rules import first_order
 
 
 class Tanks(State):
-    upper: Array
-    lower: Array
+    upper: Float[Array, "*batch"]
+    lower: Float[Array, "*batch"]
 
 
 class Pipe(Params):
@@ -75,7 +76,7 @@ def test_a_stock_that_the_state_lacks_is_named() -> None:
 def test_the_total_of_many_boxes_and_times_is_kept() -> None:
     boxes = Tanks(upper=jnp.array([4.0, 1.0]), lower=jnp.array([1.0, 7.0]))
     found = FlowModel(Pipe(leak=0.5), LEAK).integrate(boxes, 0.0, 9.0, 0.1)
-    assert jnp.allclose(total(found.ys), total(boxes)[None], rtol=1e-14)
+    assert jnp.allclose(total(found.ys), total(boxes), rtol=1e-14)
 
 
 def test_the_parameters_are_the_model_s() -> None:
@@ -90,7 +91,7 @@ def test_a_frozen_parameter_has_no_gradient() -> None:
 
     free = eqx.filter_grad(left)(Pipe(leak=0.5))
     held = eqx.filter_grad(left)(Pipe(leak=frozen(0.5)))
-    # d/dk 4 exp(−k t) = −4 t exp(−k t), at t = 0.1
+    # ∂/∂k 4 exp(−k t) = −4 t exp(−k t), at t = 0.1
     assert jnp.allclose(free.leak, -0.4 * jnp.exp(-0.05), rtol=1e-6)
     assert jax.tree.leaves(held) == [0.0]
 
@@ -111,8 +112,27 @@ def test_as_parameter_keeps_a_wrapper_and_makes_a_number_an_array() -> None:
 
 
 def test_a_whole_number_still_has_a_gradient() -> None:
-    slope = eqx.filter_grad(lambda p: LEAK(0.0, FULL, p).lower)(Pipe(leak=1))
+    slope = eqx.filter_grad(lambda params: LEAK(0.0, FULL, params).lower)(Pipe(leak=1))
     assert slope.leak == 4.0
+
+
+@given(leak=st.floats(0.0, 10.0), upper=st.floats(0.0, 1e3), lower=st.floats(0.0, 1e3))
+def test_a_flow_never_changes_the_total(
+    leak: float, upper: float, lower: float
+) -> None:
+    tanks = Tanks(upper=jnp.asarray(upper), lower=jnp.asarray(lower))
+    change = LEAK(0.0, tanks, Pipe(leak=leak))
+    assert total(change) == 0.0
+
+
+def test_a_flow_is_the_same_eager_compiled_and_mapped() -> None:
+    boxes = Tanks(upper=jnp.array([4.0, 1.0]), lower=jnp.array([1.0, 7.0]))
+    params = Pipe(leak=0.5)
+    eager = LEAK(0.0, boxes, params)
+    compiled = eqx.filter_jit(LEAK)(0.0, boxes, params)
+    mapped = jax.vmap(lambda box: LEAK(0.0, box, params))(boxes)
+    assert eqx.tree_equal(eager, compiled, rtol=1e-12)
+    assert eqx.tree_equal(eager, mapped, rtol=1e-12)
 
 
 def test_an_implicit_flow_is_refused() -> None:

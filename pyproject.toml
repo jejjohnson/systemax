@@ -38,6 +38,8 @@ dev = [
     "pytest-cov>=7.1.0",
     # The runtime checker behind jaxtyping's import hook in tests/conftest.py.
     "beartype>=0.22",
+    # Properties of the rules and flows, on drawn numbers.
+    "hypothesis>=6.140",
     # A root finder for the known size of an epidemic.
     "scipy>=1.16",
     "pre-commit>=4.7.0",
@@ -91,7 +93,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 ignore = ["E402", "E721", "E731", "E741", "F722"]
 # Docstrings and comments carry Unicode maths (eman-style-math, "Maths
 # notation" in .claude/rules/maths.md), so the maths glyphs that look like ASCII are allowed.
-allowed-confusables = ["−", "×", "∗", "∣", "α", "γ", "ι", "ν", "ο", "ρ", "σ", "υ"]
+allowed-confusables = ["−", "×", "∗", "∣", "α", "γ", "ι", "ν", "ο", "ρ", "σ", "υ", "𝒥"]
 
 [tool.ruff.lint.isort]
 combine-as-imports = true
