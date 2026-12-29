@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/jejjohnson/systemax/compare/v0.1.0...v0.1.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **core:** type the parameter converter so that any field can use it ([#12](https://github.com/jejjohnson/systemax/issues/12)) ([3b82da9](https://github.com/jejjohnson/systemax/commit/3b82da9ed04556674987f1c922c25e9f1be8b3c9))
+
 ## 0.1.0 (2026-12-29)
 
 
