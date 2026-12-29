@@ -16,6 +16,9 @@ concurrency:
 
 jobs:
   build:
+    # A Pages site is public, so nothing is deployed while the repository is private.
+    # The deploy job needs this one, so it is skipped too.
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
