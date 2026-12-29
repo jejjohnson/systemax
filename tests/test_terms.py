@@ -96,6 +96,14 @@ def test_sum_adds_a_registered_field_by_its_rule():
     assert total["n"].tolist() == [3.0, 3.0]
 
 
+def test_the_rule_gets_its_own_type_first():
+    plain, placed = _gives(jnp.ones(2)), _gives(Placed(jnp.array([1.0, 2.0]), "T"))
+    for term in (plain + placed, placed + plain):
+        total = term(0.0, None)["h"]
+        assert total.point == "T"
+        assert total.data.tolist() == [2.0, 3.0]
+
+
 def test_the_rule_can_refuse_two_fields():
     with pytest.raises(ValueError, match="cannot add 'U' to 'T'"):
         (_gives(Placed(jnp.ones(2), "T")) + _gives(Placed(jnp.ones(2), "U")))(0.0, None)

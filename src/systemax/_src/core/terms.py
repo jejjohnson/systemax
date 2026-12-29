@@ -68,7 +68,8 @@ def add_fields(left: Any, right: Any) -> Any:
     :class:`Sum` adds the tendencies of its terms with it, field by field. A
     package whose fields are more than arrays registers how two of them add,
     such as a field that knows its point on a grid and refuses to join one on
-    another point. The rule is used when either operand is of the type.
+    another point. The rule is used when either operand is of the type, and
+    :class:`Sum` passes it the operand of that type first.
 
     Args:
         left: One field, or one leaf of it when its type has no rule.
@@ -98,8 +99,9 @@ def _has_rule(x: Any) -> bool:
 
 def _add(left: Any, right: Any) -> Any:
     """``left + right``, by the rule of whichever operand has one."""
-    known = left if _has_rule(left) else right
-    return add_fields.dispatch(type(known))(left, right)
+    if _has_rule(right) and not _has_rule(left):
+        left, right = right, left  # a rule takes its own type first
+    return add_fields(left, right)
 
 
 class Term(eqx.Module):
