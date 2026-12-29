@@ -24,6 +24,8 @@ Each foundation brings a rule. Breaking one runs fine on your example and fails 
 |---|---|
 | `k * x` for a decay, a recovery, a loss or a leak | `first_order` |
 | `k * x * y` for a contact or a reaction | `mass_action` |
+| `k * (x - y)` for heat, a gas or a tracer between two places | `exchange` |
+| `A * exp(-E / (R * T))` for a constant that grows with temperature | `arrhenius` |
 | A right-hand side with the same rate added in one line and taken away in another | `Flow(source, target, rate)`, added with `+` |
 | A model class with its own `diffeqsolve` | `FlowModel`, `TermModel` or `Model`, and `integrate` / `step` |
 | A check that nothing was lost | `total` |
@@ -34,7 +36,7 @@ Each foundation brings a rule. Breaking one runs fine on your example and fails 
 
 ### 1. Rules
 
-- A rule is a plain function: amounts first, the constant last, a rate back. It holds no constant of its own, no system's name and no time step.
+- A rule is a plain function: amounts first, the constant last, a rate back. It holds no constant of its own but one of nature (the gas constant), no system's name and no time step.
 - Its docstring gives the equation in Unicode, the units, what it assumes, an example and the paper it comes from.
 - It lives in `_src/rules/<science>.py` and is exported from `systemax.rules`.
 

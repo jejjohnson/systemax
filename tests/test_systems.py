@@ -1,4 +1,4 @@
-"""The two systems, against known solutions and against GeoBench's own code."""
+"""The systems, against known solutions and against GeoBench's own code."""
 
 from __future__ import annotations
 
@@ -22,11 +22,17 @@ from systemax.systems import (
     Epidemic,
     EpidemicParams,
     EpidemicState,
+    Roast,
+    RoastParams,
 )
 
 
 HOURS = jnp.array([0.0, 0.5, 1.0, 2.0, 5.0, 12.0, 24.0])
 WEEKS = 7.0 * jnp.arange(7)
+MINUTES = 60.0 * jnp.arange(0, 181)
+
+
+ROAST = Roast(RoastParams(radius=0.05, spread=1.3e-7, transfer=6e-6, oven=453.15))
 
 
 def _levels(params: DrugParams, dose: float = 4.02) -> Array:
@@ -43,6 +49,24 @@ def _weekly(params: EpidemicParams, ill: float = 0.02) -> Array:
         model.start(ill), 0.0, 42.0, 0.25, saveat=dfx.SaveAt(ts=WEEKS)
     )
     return model.new_cases(found.ys)
+
+
+def _roast(params: RoastParams, start: float = 278.15) -> tuple[Roast, Any]:
+    model = Roast(params)
+    found = model.integrate(
+        model.start(start), 0.0, 10_800.0, 60.0, saveat=dfx.SaveAt(ts=MINUTES)
+    )
+    return model, found.ys
+
+
+def _browned(params: RoastParams) -> Array:
+    model, states = _roast(params)
+    return 1e3 * model.browning(states)[::30]
+
+
+def _probed(params: RoastParams) -> Array:
+    model, states = _roast(params)
+    return model.centre(states)[::30] / 300.0
 
 
 def test_the_drug_follows_its_exact_solution() -> None:
@@ -112,8 +136,9 @@ def test_geobench_s_own_code_gives_the_same_numbers() -> None:
             Drug(DrugParams(1.5, 0.08, 0.5)),
             DrugState(jnp.array(4.0), jnp.array(0.0), jnp.array(0.0)),
         ),
+        (ROAST, ROAST.start(278.15)),
     ],
-    ids=["epidemic", "drug"],
+    ids=["epidemic", "drug", "roast"],
 )
 def test_nothing_is_made_or_lost(model: Any, start: Any) -> None:
     times = jnp.linspace(0.0, 40.0, 9)
@@ -131,8 +156,10 @@ def test_the_pool_only_scales_what_is_seen() -> None:
     [
         (_weekly, EpidemicParams(contact=0.55, recovery=0.4, pool=300.0)),
         (_levels, DrugParams(absorption=1.5, loss=0.08, volume=0.5)),
+        (_probed, RoastParams(0.05, 1.3e-7, 6e-6, 453.15)),
+        (_browned, RoastParams(0.05, 1.3e-7, 6e-6, 453.15)),
     ],
-    ids=["epidemic", "drug"],
+    ids=["epidemic", "drug", "roast-centre", "roast-crust"],
 )
 def test_the_gradient_agrees_with_finite_differences(observe: Any, params: Any) -> None:
     def cost(p: Any) -> Array:
@@ -140,7 +167,7 @@ def test_the_gradient_agrees_with_finite_differences(observe: Any, params: Any) 
 
     leaves, form = jax.tree.flatten(eqx.filter_grad(cost)(params))
     values = jax.tree.leaves(params)
-    assert len(leaves) == 3
+    assert len(leaves) == len(values)
     for i, slope in enumerate(leaves):
         step = 1e-5 * values[i]
         up, down = list(values), list(values)
@@ -183,3 +210,80 @@ def test_new_cases_are_the_infections_of_the_week() -> None:
     weekly = [np.trapezoid(rate[i : i + 701], dx=0.01) for i in range(0, 2800, 700)]
     seen = model.new_cases(jax.tree.map(lambda x: x[::700], states))
     np.testing.assert_allclose(seen, weekly, rtol=1e-5)
+
+
+def _exact_ball(params: RoastParams, start: float) -> tuple[np.ndarray, np.ndarray]:
+    """The centre and the surface of a ball, by the series of Carslaw and Jaeger.
+
+    (T − T_oven)/(T₀ − T_oven) = ∑ₙ cₙ exp(−zₙ² α t/L²) sin(zₙ r)/(zₙ r), with
+    cₙ = 4 (sin zₙ − zₙ cos zₙ)/(2 zₙ − sin 2zₙ) and 1 − zₙ cot zₙ = u L/α.
+    """
+    ratio = float(params.transfer * params.radius / params.spread)
+    roots = np.array(
+        [
+            brentq(
+                lambda z: (1.0 - ratio) * np.sin(z) - z * np.cos(z),
+                n * np.pi + 1e-9,
+                (n + 1) * np.pi - 1e-9,
+            )
+            for n in range(40)
+        ]
+    )
+    weights = 4 * (np.sin(roots) - roots * np.cos(roots))
+    weights /= 2 * roots - np.sin(2 * roots)
+    # the series needs many terms at first, so it starts after five minutes
+    spread = float(params.spread / params.radius**2) * np.asarray(MINUTES[5:])
+    fading = weights * np.exp(-np.outer(spread, roots**2))
+    gap = start - float(params.oven)
+    centre = float(params.oven) + gap * fading.sum(axis=1)
+    surface = float(params.oven) + gap * (fading @ (np.sin(roots) / roots))
+    return centre, surface
+
+
+@pytest.mark.parametrize("oven", [393.15, 453.15, 513.15])
+@pytest.mark.parametrize("transfer", [3e-6, 6e-6, 1e-5, 1.0])
+def test_three_zones_follow_the_exact_ball(transfer: float, oven: float) -> None:
+    """The minute the centre is done is within 4 % of the series, the surface within 2 K.
+
+    With no air in the way, the last ``transfer``, the minute is within 6 %.
+    """
+    params = RoastParams(0.05, 1.3e-7, transfer, oven)
+    model, states = _roast(params)
+    centre, surface = _exact_ball(params, 278.15)
+    minutes = np.arange(181)
+    done = np.interp(336.15, model.centre(states), minutes)
+    exact = np.interp(336.15, centre, minutes[5:])
+    np.testing.assert_allclose(done, exact, rtol=0.06 if transfer == 1.0 else 0.04)
+    np.testing.assert_allclose(model.surface(states)[15:], surface[10:], atol=2.0)
+
+
+def test_a_surface_with_no_air_in_the_way_is_as_hot_as_the_oven() -> None:
+    params = RoastParams(0.05, 1.3e-7, jnp.inf, 453.15)
+    model, states = _roast(params)
+    np.testing.assert_allclose(model.surface(states), 453.15, rtol=1e-12)
+
+
+def test_the_food_gains_what_the_oven_gives() -> None:
+    model, states = _roast(ROAST.params)
+    average = states.centre + states.middle + states.crust
+    np.testing.assert_allclose(average - 278.15, -states.oven, atol=1e-9)
+    np.testing.assert_allclose(states.raw + states.brown, 1.0, rtol=1e-12)
+
+
+def test_a_crust_at_a_steady_temperature_browns_at_a_steady_rate() -> None:
+    """At the oven's temperature throughout, B = A exp(−Eₐ/(R T)) t."""
+    model, states = _roast(ROAST.params, start=453.15)
+    rate = np.exp(-50_000.0 / (8.314462618 * 453.15))
+    np.testing.assert_allclose(
+        model.browning(states), rate * np.asarray(MINUTES), rtol=1e-6, atol=1e-12
+    )
+
+
+def test_a_hotter_oven_is_sooner_and_browner() -> None:
+    done, brown = [], []
+    for oven in (393.15, 453.15, 513.15):
+        model, states = _roast(RoastParams(0.05, 1.3e-7, 6e-6, oven))
+        done.append(np.interp(336.15, model.centre(states), MINUTES))
+        brown.append(np.interp(done[-1], MINUTES, model.browning(states)))
+    assert done[0] > done[1] > done[2]
+    assert brown[0] < brown[1] < brown[2]
