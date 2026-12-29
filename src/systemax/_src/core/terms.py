@@ -15,8 +15,7 @@ contribution is a :class:`Term` — an ``eqx.Module`` mapping
 - ``a @ b``            → :class:`Compose` (operator composition: ``a(b(state))``)
 
 The assembled term tree is what a :class:`TermModel` evaluates in its
-``vector_field``. The module came from sesmax-core, which is to import it from
-here once the two repositories are joined.
+``vector_field``. The module came from sesmax-core, which imports it from here.
 
 IMEX / operator splitting
 -------------------------
@@ -42,8 +41,10 @@ to a diffusion coefficient flows straight through ``Scaled.coeff``.
 from __future__ import annotations
 
 import abc
+import functools
 import operator
 from collections.abc import Callable, Iterator
+from typing import Any
 
 import diffrax as dfx
 import equinox as eqx
@@ -58,6 +59,47 @@ Kind = str  # "explicit" | "implicit"
 EXPLICIT: Kind = "explicit"
 IMPLICIT: Kind = "implicit"
 MIXED: Kind = "mixed"
+
+
+@functools.singledispatch
+def add_fields(left: Any, right: Any) -> Any:
+    """``left + right`` for one field of a state.
+
+    :class:`Sum` adds the tendencies of its terms with it, field by field. A
+    package whose fields are more than arrays registers how two of them add,
+    such as a field that knows its point on a grid and refuses to join one on
+    another point. The rule is used when either operand is of the type.
+
+    Args:
+        left: One field, or one leaf of it when its type has no rule.
+        right: The same field of another tendency.
+
+    Returns:
+        Their sum.
+
+    Examples:
+        >>> class Litres:
+        ...     def __init__(self, amount: float) -> None:
+        ...         self.amount = amount
+        >>> @add_fields.register
+        ... def _(left: Litres, right: Litres) -> Litres:
+        ...     return Litres(left.amount + right.amount)
+        >>> term = TermFn(lambda t, state, args: state)
+        >>> (term + term)(0.0, Litres(1.5)).amount
+        3.0
+    """
+    return operator.add(left, right)
+
+
+def _has_rule(x: Any) -> bool:
+    """Whether a package registered how a field of the type of ``x`` adds."""
+    return add_fields.dispatch(type(x)) is not add_fields.dispatch(object)
+
+
+def _add(left: Any, right: Any) -> Any:
+    """``left + right``, by the rule of whichever operand has one."""
+    known = left if _has_rule(left) else right
+    return add_fields.dispatch(type(known))(left, right)
 
 
 class Term(eqx.Module):
@@ -151,7 +193,7 @@ class Sum(Term):
     sums so ``(a + b) + c`` and ``a + (b + c)`` yield the same flat tree).
 
     Args:
-        terms: The summands, added leaf by leaf.
+        terms: The summands, added leaf by leaf with :func:`add_fields`.
     """
 
     terms: tuple[Term, ...]
@@ -183,7 +225,7 @@ class Sum(Term):
         contributions = [term(t, state, args) for term in self.terms]
         acc = contributions[0]
         for contribution in contributions[1:]:
-            acc = jtu.tree_map(operator.add, acc, contribution)
+            acc = jtu.tree_map(_add, acc, contribution, is_leaf=_has_rule)
         return acc
 
     @property

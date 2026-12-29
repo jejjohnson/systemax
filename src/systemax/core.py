@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from systemax._src.core.flow import Flow, FlowModel, total
-from systemax._src.core.model import Model, TermModel
+from systemax._src.core.model import Model, RightHandSide, TermModel
 from systemax._src.core.terms import (
     Compose,
     Scaled,
     Sum,
     Term,
     TermFn,
+    add_fields,
     build_diffrax_terms,
     explicit,
     implicit,
@@ -24,12 +25,14 @@ __all__ = [
     "FlowModel",
     "Model",
     "Params",
+    "RightHandSide",
     "Scaled",
     "State",
     "Sum",
     "Term",
     "TermFn",
     "TermModel",
+    "add_fields",
     "as_parameter",
     "build_diffrax_terms",
     "explicit",

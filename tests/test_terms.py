@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import diffrax as dfx
+import equinox as eqx
 import jax
 import jax.numpy as jnp
+import pytest
 
 from systemax._src.core.model import TermModel
 from systemax._src.core.terms import (
@@ -16,6 +20,7 @@ from systemax._src.core.terms import (
     Sum,
     Term,
     TermFn,
+    add_fields,
     build_diffrax_terms,
     explicit,
     implicit,
@@ -62,6 +67,38 @@ def test_sum_adds_contributions():
     state = jnp.array([1.0, 3.0])
     # 2*state + 1
     assert jnp.allclose(term(0.0, state), jnp.array([3.0, 7.0]))
+
+
+class Placed(eqx.Module):
+    """A field that knows its point, and adds only to one on the same point."""
+
+    data: Any
+    point: str = eqx.field(static=True)
+
+
+@add_fields.register
+def _(left: Placed, right: Any) -> Placed:
+    if isinstance(right, Placed) and right.point != left.point:
+        raise ValueError(f"cannot add {right.point!r} to {left.point!r}")
+    return Placed(left.data + getattr(right, "data", right), left.point)
+
+
+def _gives(field):
+    return TermFn(lambda t, state, args: {"h": field, "n": jnp.ones(2)})
+
+
+def test_sum_adds_a_registered_field_by_its_rule():
+    here = Placed(jnp.array([1.0, 2.0]), "T")
+    total = (_gives(here) + _gives(here) + _gives(jnp.ones(2)))(0.0, None)
+    assert total["h"].point == "T"
+    assert total["h"].data.tolist() == [3.0, 5.0]
+    # a plain field of the same state is added as before
+    assert total["n"].tolist() == [3.0, 3.0]
+
+
+def test_the_rule_can_refuse_two_fields():
+    with pytest.raises(ValueError, match="cannot add 'U' to 'T'"):
+        (_gives(Placed(jnp.ones(2), "T")) + _gives(Placed(jnp.ones(2), "U")))(0.0, None)
 
 
 def test_sum_flattens_nested():
