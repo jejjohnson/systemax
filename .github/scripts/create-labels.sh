@@ -60,10 +60,10 @@ create "area:code"        "c2e0c6" "Source-code changes (catch-all fallback)"
 echo "Creating Dependabot / misc labels..."
 create "dependencies" "ededed" "Pull requests that update a dependency file"
 
-echo "Creating layer:* labels (edit to match your project's layer stack)..."
-create "layer:0-primitives" "fef2c0" "Layer 0 — pure primitives"
-create "layer:1-components" "fbca04" "Layer 1 — components / services"
-create "layer:2-models"     "d4c5f9" "Layer 2 — public API / wrappers"
+echo "Creating layer:* labels..."
+create "layer:0-primitives" "fef2c0" "Layer 0 — rules"
+create "layer:1-components" "fbca04" "Layer 1 — core: stocks, flows, models"
+create "layer:2-models"     "d4c5f9" "Layer 2 — systems"
 
 echo "Creating wave:* labels (edit to match your release plan)..."
 # Plain `wave:N` scheme — simple and matches the label format referenced in

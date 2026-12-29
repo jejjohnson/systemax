@@ -1,32 +1,27 @@
 # API Reference
 
-Everything listed in `mypackage.__all__` is importable from the top level:
+Each layer of the package is one public module:
 
 ```python
-import mypackage as mp
-
-mp.summarize(...)  # same object as mypackage.stats.summarize
+from systemax.core import Flow, FlowModel
+from systemax.rules import first_order
+from systemax.systems import Epidemic
 ```
 
-The submodules below are an implementation detail you are welcome to reach
-into, but never have to. The [capability index](capabilities.md) lists every
-public name on one page, with a one-line summary each.
+The [capability index](capabilities.md) lists every public name on one page, with a one-line summary each, and then the public API of Equinox, diffrax and paramax.
 
 ## Modules
 
 | Module | Contents |
 |---|---|
-| [Statistics](stats.md) | `summarize`, `Summary`, `quantile`, `zscores`, `RunningStats` |
-| [Smoothing](smoothing.md) | `moving_average`, `exponential_moving_average`, `median_filter`, `Padding` |
-| [Transforms](transforms.md) | `Standardize`, `MinMaxScale`, `Clip`, `MovingAverage`, `Pipeline`, `chain` |
-| [Utilities](utils.md) | `as_floats`, `require_non_empty`, `require_positive`, `Window`, `timer` |
-| [Protocols](typing.md) | `Series`, `Transform`, `Fittable` |
-| [Exceptions](exceptions.md) | `MypackageError`, `ValidationError`, `EmptySeriesError`, `NotFittedError` |
-| [CLI](cli.md) | `main`, `build_parser` |
+| [Core](core.md) | `State`, `Params`, `Flow`, `FlowModel`, `Term` and its algebra, `Model`, `TermModel`, `frozen`, `total` |
+| [Rules](rules.md) | `first_order`, `mass_action` |
+| [Systems](systems.md) | `Epidemic`, `Drug`, with their states and parameters |
+| [Exceptions](exceptions.md) | `SystemaxError`, `ValidationError` |
 
 ## Package overview
 
-::: mypackage
+::: systemax
     options:
       members: false
       show_root_heading: false

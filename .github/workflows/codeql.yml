@@ -14,6 +14,9 @@ permissions:
 
 jobs:
   analyze:
+    # GitHub has no code scanning for a personal private repository, so this waits
+    # until the repository is public.
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

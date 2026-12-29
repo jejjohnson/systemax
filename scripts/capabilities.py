@@ -64,13 +64,25 @@ PACKAGE = _package_name()
 
 # Libraries the package builds on, as {distribution: [public modules]}, with a
 # one-paragraph blurb each, e.g. {"numpy": ["numpy"]}.
-# template-example: empty because the example package is dependency-free.
-UPSTREAM: dict[str, list[str]] = {}
-UPSTREAM_BLURB: dict[str, str] = {}
+UPSTREAM: dict[str, list[str]] = {
+    "equinox": ["equinox"],
+    "diffrax": ["diffrax"],
+    "paramax": ["paramax"],
+}
+UPSTREAM_BLURB: dict[str, str] = {
+    "equinox": "modules as pytrees, filtered transformations and static fields",
+    "diffrax": "diffeqsolve, its solvers, step-size controllers and adjoints",
+    "paramax": "wrappers for frozen and constrained parameters",
+}
 
 # Names two homes may bind to different objects, and why, e.g.
 # {"Mean": "stats.Mean is the statistic, aggregation.Mean the reducer"}.
-ALLOWED_SHARED_NAMES: dict[str, str] = {}
+ALLOWED_SHARED_NAMES: dict[str, str] = {
+    "partition": (
+        "core.partition splits a term into its explicit and implicit parts, "
+        "equinox's splits a pytree; the name is the one sesmax-core uses"
+    ),
+}
 
 _AUTOREF = re.compile(r"\[([^\]]+)\]\[[^\]]*\]")
 # A full stop that ends a sentence (not "e.g." / "i.e." / "etc.").

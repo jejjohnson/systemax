@@ -38,7 +38,7 @@ MkDocs plugins or hooks (unsupported ones are silently ignored), so check
 The theme re-renders the site nav from the config it embeds for hydration, and
 prepends `BASE_URL` to any nav URL starting with `/`. A nav entry that already
 carries the deployment prefix is therefore doubled —
-`/pypackage_template/pypackage_template/reference/` — and 404s.
+`/systemax/systemax/reference/` — and 404s.
 
 This bites only *after* hydration: the server-rendered HTML is correct, so
 `curl` and `verify_links` both see a healthy link. Keep `site.nav` URLs
@@ -73,11 +73,11 @@ artefact, not a build problem.
 ## Cross-references from prose into the API
 
 In any MyST page, link to an API object with the `xref:` protocol and the
-name as exported from the top-level package:
+name at its public home:
 
 ```markdown
-[`summarize`](xref:api#mypackage.summarize)
-[`Pipeline`](xref:api#mypackage.Pipeline)
+[`Flow`](xref:api#systemax.core.Flow)
+[`first_order`](xref:api#systemax.rules.first_order)
 ```
 
 A target that does not exist in the inventory fails `myst build --strict`, so
@@ -92,22 +92,13 @@ case-sensitive anchors:
 
 | Inventory entry | mystmd emits | Correct? |
 |---|---|---|
-| `mypackage.Summary` -> `stats/#mypackage.stats.Summary` | `#mypackage.stats.Summary` | yes |
-| `mypackage.stats.Summary` -> `stats/#$` | `#mypackage.stats.summary` | **no** |
+| `systemax.core.Flow` -> `core/#systemax.core.Flow` | `#systemax.core.Flow` | yes |
+| `systemax.core.Flow` -> `core/#$` | `#systemax.core.flow` | **no** |
 
 The failure is silent: the link resolves, the page loads, and the browser
 simply cannot find the anchor.
 
-**In practice this does not bite**, because `mypackage/__init__.py` re-exports
-the whole public API and mkdocstrings gives every one of those top-level names
-an *explicit* anchor. So the natural way to write a link is also the safe one:
-
-```markdown
-[`Summary`](xref:api#mypackage.Summary)          <!-- safe: explicit anchor -->
-[`Summary`](xref:api#mypackage.stats.Summary)    <!-- risky: uses `$`       -->
-```
-
-Prefer the top-level name. Two safety nets back that up in
+Two safety nets catch it in
 `scripts/build_docs.py`:
 
 - `restore_anchor_case` repairs the lowercased anchors after the build, using

@@ -1,17 +1,15 @@
 # Copilot Instructions
 
-Read [`AGENTS.md`](../AGENTS.md) at the repository root first: it is the single source of truth for every coding agent working here (the module map, "reuse before you write", the contracts, the tests that enforce them, commands, the pre-commit checklist, the two-tool docs, git and PR rules). Rules that matter only for some files are in `.claude/rules/`; `AGENTS.md` has the table of which file to read before you change what. Passages marked `<!-- template-example: … -->` in either describe the bundled example package and are rewritten when the template is adopted.
+Read [`AGENTS.md`](../AGENTS.md) at the repository root first: it is the single source of truth for every coding agent working here (the module map, "reuse before you write", the contracts, the tests that enforce them, commands, the pre-commit checklist, the two-tool docs, git and PR rules). Rules that matter only for some files are in `.claude/rules/`; `AGENTS.md` has the table of which file to read before you change what.
 
 The essentials, in case you only read this file:
 
-<!-- template-example: the module map and contracts of the example package. -->
-
-- One package, `src/mypackage/`, dependency-free, with modules that import only downward: `_typing` → `exceptions` → `utils` → `stats` / `smoothing` → `transforms` → `cli`. Search [`docs/api/capabilities.md`](../docs/api/capabilities.md) before writing a helper.
+- One package, `src/systemax/`: `core` (stocks, flows, models), `rules` (rates as plain functions) and `systems` (epidemic, drug). `core` and `rules` import no system, and no system imports another. Search [`docs/api/capabilities.md`](../docs/api/capabilities.md) before writing a helper.
 - Keep the contracts in `.claude/rules/code.md`:
-  - **public functions** validate once, at the boundary, with the `utils` validators, raise `ValidationError` naming the argument, and return a new list without mutating their input;
-  - **transforms** satisfy the `Transform` protocol structurally; fitted ones raise `NotFittedError` before `fit`, and `fit` returns `self`;
-  - **CLI** subcommands write to the injected streams and return an exit status; library errors become exit 1, usage errors exit 2;
-  - every exception derives from `MypackageError` and its stdlib base.
+  - a **rule** takes amounts and a constant and returns a rate; it knows no system and cites its source;
+  - a **flow** names the stock an amount leaves and the one it enters, so the balance closes;
+  - a **system** names its stocks, numbers, flows and what is observed;
+  - every exception derives from `SystemaxError` and its stdlib base.
 
 The rules for every project:
 
@@ -22,5 +20,5 @@ The rules for every project:
 - Partial test runs need `--no-cov` (the 90 % coverage gate fails a subset).
 - Never push or merge to `main` unless told to; never replace an existing PR description, only append to it.
 - No AI attribution: no `Co-Authored-By:` trailer for an AI and no "Generated with …" line, unless asked. PR descriptions open with why, then a small before/after table; one `Closes #N` line per issue.
-- Step-by-step recipes (adopt the template, add a function, transform, CLI command, guide page or notebook; pre-PR check; review) are plain Markdown in `.claude/skills/<name>/SKILL.md`, and the two review checklists in `.claude/agents/`; follow them as written.
+- Step-by-step recipes (add a rule, a system, a guide page or a notebook; pre-PR check; review) are plain Markdown in `.claude/skills/<name>/SKILL.md`, and the two review checklists in `.claude/agents/`; follow them as written.
 - Path-scoped standards live in `.github/instructions/`; code review follows [`CODE_REVIEW.md`](../CODE_REVIEW.md).
