@@ -42,13 +42,13 @@ drug = Flow("gut", "blood", absorption) + Flow("blood", "gone", loss)
 |---|---|
 | `systemax.rules` | rates as plain functions, which know no system |
 | `systemax.core` | stocks, flows, and the model that runs them; it came from sesmax-core |
-| `systemax.systems` | `Epidemic` and `Drug`, ready to run |
+| `systemax.systems` | `Epidemic`, `Drug` and `Roast`, ready to run |
 
 Every model runs with diffrax, and `eqx.filter_grad` reaches every number in it, so an optimiser or a filter can fit it. The Earth system stays in [sesmax](https://github.com/jejjohnson/sesmax), above this package.
 
-## How far to trust the two models
+## How far to trust the models
 
-Both were tested on real records in GeoBench, with the pass mark fixed before the run ([geobench #230](https://github.com/jejjohnson/geobench/pull/230)). **The epidemic passed its test. The drug missed its own:** its average error was lower than its rival's, but not steadily so from person to person. [The two systems](docs/guide/two_systems.md) has the numbers.
+The epidemic and the drug were tested on real records in GeoBench, with the pass mark fixed before the run ([geobench #230](https://github.com/jejjohnson/geobench/pull/230)). **The epidemic passed its test. The drug missed its own:** its average error was lower than its rival's, but not steadily so from person to person. [The two systems](docs/guide/two_systems.md) has the numbers. **The roast has no such test yet:** it is checked against the exact solution for a heated ball, not against a real oven ([The roast](docs/guide/roast.md)).
 
 ## Install
 

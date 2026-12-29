@@ -8,7 +8,7 @@ description: Add an application to systemax.systems — its stocks, numbers, flo
 Read "2. Flows" and "3. Systems" under "The contracts" in `.claude/rules/code.md`, and `docs/guide/new_system.md`, which writes one from start to finish.
 
 1. **Find its card.** The problem (state, balance, rates, observation, boundary, lever and goal) is described in geoknowledge. Build what the card says, and ask when it doesn't say.
-2. **Pick its place**: `src/systemax/_src/systems/<system>/<application>.py`. The systems so far are `population` and `body`. Anything on a grid belongs in sesmax.
+2. **Pick its place**: `src/systemax/_src/systems/<system>/<application>.py`. The systems so far are `population`, `body` and `kitchen`. Anything on a grid belongs in sesmax.
 3. **Name the stocks** in plain words, with a last stock for what leaves, so `total` stays the same.
 4. **List the flows** and find a rule for each. A missing one is added first (`add-rule`).
 5. **Write** the `State`, the `Params` (each docstring gives the unit, and says whether the number is a law's constant, a measured curve or a habit), private rate functions at the top of the module, and the `FlowModel` with default flows, `start` and the observation. Follow `epidemic.py`.
