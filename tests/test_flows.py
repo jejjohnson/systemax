@@ -95,6 +95,14 @@ def test_a_frozen_parameter_has_no_gradient() -> None:
     assert jax.tree.leaves(held) == [0.0]
 
 
+def test_a_whole_number_takes_the_precision_of_the_state() -> None:
+    state = jnp.ones(2, dtype=jnp.float32)
+    for number in (8, 8.0, True):
+        assert (as_parameter(number) * state).dtype == jnp.float32
+    # and it has a gradient, which an integer has not
+    assert eqx.is_inexact_array(as_parameter(8))
+
+
 def test_as_parameter_keeps_a_wrapper_and_makes_a_number_an_array() -> None:
     wrapper = frozen(2.0)
     assert as_parameter(wrapper) is wrapper

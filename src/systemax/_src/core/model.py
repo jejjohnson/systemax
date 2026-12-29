@@ -37,11 +37,16 @@ def _unwrapping(implementation: Callable[..., Any]) -> Callable[..., Any]:
     return wrapper
 
 
-class _ModelVectorField(eqx.Module):
+class RightHandSide(eqx.Module):
     """A model's right-hand side, as a pytree the transforms can see through.
 
-    A closure would hide the model's leaves from ``eqx.filter_grad``, and as a
-    new function in every call it would miss diffrax's compile cache.
+    It unwraps the parameters and applies the boundary conditions, then calls
+    ``vector_field``: what a solver integrates. A closure would hide the model's
+    leaves from ``eqx.filter_grad``, and as a new function in every call it would
+    miss diffrax's compile cache.
+
+    Args:
+        model: The model.
     """
 
     model: Any
@@ -151,7 +156,7 @@ class Model(eqx.Module):
         Constrained parameters are reconstituted per evaluation — see
         the class docstring.
         """
-        return dfx.ODETerm(_ModelVectorField(self))
+        return dfx.ODETerm(RightHandSide(self))
 
     def integrate(
         self,

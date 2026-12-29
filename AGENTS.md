@@ -31,7 +31,7 @@ It is one package, `src/systemax/`. Logic lives in `systemax._src.<layer>`, and 
 - **No optimiser, filter or time stepper of our own.** Fitting is argminax's, assimilation is vardax's and filterax's, stepping is diffrax's and integrix's. A model here gives them its gradient.
 - **Goals stay outside the model.** A cost (keep the ill below the beds, keep the level in range) belongs to who asks the question.
 - **No data.** Records of people or patients never go into this repository; the systems are tested on real records in GeoBench.
-- **sesmax sits above.** `core/terms.py` and `core/model.py` came from sesmax-core (commit 2f8e910), which still has its own copy. Until sesmax imports them from here, a fix to one goes to both.
+- **sesmax sits above.** `core/terms.py`, `core/model.py` and `core/types.py` came from sesmax-core (commit 2f8e910), which imports them from here: it registers how two fields on a grid add (`add_fields`) and extends `Model` and `State`. A change to `systemax.core` is a change to every model in sesmax.
 
 Dependencies point one way. When other projects build on this one, list them here and keep their imports working.
 
