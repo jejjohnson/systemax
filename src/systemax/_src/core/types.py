@@ -6,7 +6,7 @@ from typing import Any
 
 import equinox as eqx
 import jax.numpy as jnp
-from jaxtyping import Array, ArrayLike
+from jaxtyping import ArrayLike
 from paramax import AbstractUnwrappable, NonTrainable
 
 
@@ -41,7 +41,7 @@ def frozen(value: ArrayLike) -> NonTrainable:
     return NonTrainable(jnp.asarray(value))
 
 
-def as_parameter(value: Any) -> Array | AbstractUnwrappable:
+def as_parameter(value: Any) -> Any:
     """A number as an array, and a ``paramax`` wrapper as it is.
 
     The converter of a `Params` field.
@@ -51,7 +51,8 @@ def as_parameter(value: Any) -> Array | AbstractUnwrappable:
 
     Returns:
         The wrapper unchanged, or an array. A whole number becomes a float, since
-        an integer has no gradient.
+        an integer has no gradient. Typed ``Any``, because a converter has to fit
+        the type that each field declares.
     """
     if isinstance(value, AbstractUnwrappable):
         return value
