@@ -1,6 +1,6 @@
 # The two systems
 
-Both models were tested on real records in GeoBench before they were written here. The pass mark was fixed before the run: beat the simple rival, and by more than the gain varies from one winter, or one person, to the next.
+These are the epidemic and the drug; [the roast](roast.md) has a page of its own. Both models were tested on real records in GeoBench before they were written here. The pass mark was fixed before the run: beat the simple rival, and by more than the gain varies from one winter, or one person, to the next.
 
 | | Epidemic | Drug |
 |---|---|---|

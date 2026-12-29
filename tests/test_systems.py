@@ -1,4 +1,4 @@
-"""The two systems, against known solutions and against GeoBench's own code."""
+"""The systems, against known solutions and against GeoBench's own code."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pytest
 from jaxtyping import Array
 from scipy import optimize
 
-from systemax.core import Flow, total
+from systemax.core import Flow, frozen, total
 from systemax.rules import first_order
 from systemax.systems import (
     Drug,
@@ -22,11 +22,26 @@ from systemax.systems import (
     Epidemic,
     EpidemicParams,
     EpidemicState,
+    Roast,
+    RoastParams,
 )
 
 
 HOURS = jnp.array([0.0, 0.5, 1.0, 2.0, 5.0, 12.0, 24.0])
 WEEKS = 7.0 * jnp.arange(7)
+MINUTES = 60.0 * jnp.arange(0, 181)
+
+
+ROAST = Roast(
+    RoastParams(
+        radius=0.05,
+        spread=1.3e-7,
+        transfer=6e-6,
+        oven=453.15,
+        browning=1.0,
+        barrier=5e4,
+    )
+)
 
 
 def _levels(params: DrugParams, dose: float = 4.02) -> Array:
@@ -43,6 +58,24 @@ def _weekly(params: EpidemicParams, ill: float = 0.02) -> Array:
         model.start(ill), 0.0, 42.0, 0.25, saveat=dfx.SaveAt(ts=WEEKS)
     )
     return model.new_cases(found.ys)
+
+
+def _roast(params: RoastParams, start: float = 278.15) -> tuple[Roast, Any]:
+    model = Roast(params)
+    found = model.integrate(
+        model.start(start), 0.0, 10_800.0, 60.0, saveat=dfx.SaveAt(ts=MINUTES)
+    )
+    return model, found.ys
+
+
+def _browned(params: RoastParams) -> Array:
+    _, states = _roast(params)
+    return 1e3 * states.browned[::30]
+
+
+def _probed(params: RoastParams) -> Array:
+    model, states = _roast(params)
+    return model.centre(states)[::30] / 300.0
 
 
 def test_the_drug_follows_its_exact_solution() -> None:
@@ -135,8 +168,10 @@ def test_the_pool_only_scales_what_is_seen() -> None:
     [
         (_weekly, EpidemicParams(contact=0.55, recovery=0.4, pool=300.0)),
         (_levels, DrugParams(absorption=1.5, loss=0.08, volume=0.5)),
+        (_probed, RoastParams(0.05, 1.3e-7, 6e-6, 453.15, 1.0, 5e4)),
+        (_browned, RoastParams(0.05, 1.3e-7, 6e-6, 453.15, 1.0, 5e4)),
     ],
-    ids=["epidemic", "drug"],
+    ids=["epidemic", "drug", "roast-centre", "roast-crust"],
 )
 def test_the_gradient_agrees_with_finite_differences(observe: Any, params: Any) -> None:
     def cost(candidate: Any) -> Array:
@@ -145,7 +180,7 @@ def test_the_gradient_agrees_with_finite_differences(observe: Any, params: Any) 
 
     leaves, form = jax.tree.flatten(eqx.filter_grad(cost)(params))
     values = jax.tree.leaves(params)
-    assert len(leaves) == 3
+    assert len(leaves) == len(values)
     for i, slope in enumerate(leaves):
         step = 1e-5 * values[i]
         up, down = list(values), list(values)
@@ -198,8 +233,8 @@ def test_new_cases_are_the_infections_of_the_week() -> None:
 
 @pytest.mark.parametrize(
     "model",
-    [Epidemic(EpidemicParams(0.6, 0.4)), Drug(DrugParams(1.5, 0.08, 0.5))],
-    ids=["epidemic", "drug"],
+    [Epidemic(EpidemicParams(0.6, 0.4)), Drug(DrugParams(1.5, 0.08, 0.5)), ROAST],
+    ids=["epidemic", "drug", "roast"],
 )
 def test_the_start_keeps_the_precision_of_an_array(model: Any) -> None:
     """The tests run in float64, which a float32 array must not become."""
@@ -209,3 +244,96 @@ def test_the_start_keeps_the_precision_of_an_array(model: Any) -> None:
     for number in (0.25, 1):
         leaves = jax.tree.leaves(model.start(number))
         assert {leaf.dtype for leaf in leaves} == {jnp.dtype("float64")}
+
+
+def _exact_ball(params: RoastParams, start: float) -> tuple[np.ndarray, np.ndarray]:
+    """The centre and the surface of a ball, by the series of Carslaw and Jaeger.
+
+    (T − T_oven)/(T₀ − T_oven) = ∑_n c_n exp(−z_n² α t/L²) sin(z_n r)/(z_n r), with
+    c_n = 4 (sin z_n − z_n cos z_n)/(2 z_n − sin 2z_n) and 1 − z_n cot z_n = u L/α.
+    """
+    ratio = float(params.transfer * params.radius / params.spread)
+    roots = np.array(
+        [
+            optimize.brentq(
+                lambda root: (1.0 - ratio) * np.sin(root) - root * np.cos(root),
+                term * np.pi + 1e-9,
+                (term + 1) * np.pi - 1e-9,
+            )
+            for term in range(40)
+        ]
+    )
+    weights = 4 * (np.sin(roots) - roots * np.cos(roots))
+    weights /= 2 * roots - np.sin(2 * roots)
+    # the series needs many terms at first, so it starts after five minutes
+    spread = float(params.spread / params.radius**2) * np.asarray(MINUTES[5:])
+    fading = weights * np.exp(-np.outer(spread, roots**2))
+    gap = start - float(params.oven)
+    centre = float(params.oven) + gap * fading.sum(axis=1)
+    surface = float(params.oven) + gap * (fading @ (np.sin(roots) / roots))
+    return centre, surface
+
+
+@pytest.mark.parametrize("oven", [393.15, 453.15, 513.15])
+@pytest.mark.parametrize("transfer", [3e-6, 6e-6, 1e-5, 1.0])
+def test_three_zones_follow_the_exact_ball(transfer: float, oven: float) -> None:
+    """The centre is done within 4 % of the exact minute; the surface is within 2 K.
+
+    With no air in the way, the last ``transfer``, the minute is within 6 %.
+    """
+    params = RoastParams(0.05, 1.3e-7, transfer, oven, 1.0, 5e4)
+    model, states = _roast(params)
+    centre, surface = _exact_ball(params, 278.15)
+    minutes = np.arange(181)
+    done = np.interp(336.15, model.centre(states), minutes)
+    exact = np.interp(336.15, centre, minutes[5:])
+    np.testing.assert_allclose(done, exact, rtol=0.06 if transfer == 1.0 else 0.04)
+    np.testing.assert_allclose(model.surface(states)[15:], surface[10:], atol=2.0)
+
+
+def test_a_surface_with_no_air_in_the_way_is_as_hot_as_the_oven() -> None:
+    params = RoastParams(0.05, 1.3e-7, jnp.inf, 453.15, 1.0, 5e4)
+    model, states = _roast(params)
+    np.testing.assert_allclose(model.surface(states), 453.15, rtol=1e-12)
+
+
+def test_the_food_gains_what_the_oven_gives() -> None:
+    _, states = _roast(ROAST.params)
+    average = states.centre + states.middle + states.crust
+    np.testing.assert_allclose(average - 278.15, -states.oven, atol=1e-9)
+
+
+def test_a_crust_at_a_steady_temperature_browns_at_a_steady_rate() -> None:
+    """At the oven's temperature throughout, B = A exp(−E_a/(R T)) t."""
+    _, states = _roast(ROAST.params, start=453.15)
+    rate = np.exp(-50_000.0 / (8.314462618 * 453.15))
+    np.testing.assert_allclose(
+        states.browned, rate * np.asarray(MINUTES), rtol=1e-6, atol=1e-12
+    )
+
+
+def test_a_hotter_oven_is_sooner_and_browner() -> None:
+    done, brown = [], []
+    for oven in (393.15, 453.15, 513.15):
+        model, states = _roast(RoastParams(0.05, 1.3e-7, 6e-6, oven, 1.0, 5e4))
+        done.append(np.interp(336.15, model.centre(states), MINUTES))
+        brown.append(np.interp(done[-1], MINUTES, states.browned))
+    assert done[0] > done[1] > done[2]
+    assert brown[0] < brown[1] < brown[2]
+
+
+def test_the_crust_browns_at_the_temperature_of_its_surface() -> None:
+    """B = ∫ A exp(−E_a/(R T_s)) dt, with T_s from the exact series."""
+    params = RoastParams(0.05, 1.3e-7, 6e-6, 453.15, 1.0, 5e4)
+    _, states = _roast(params)
+    _, surface = _exact_ball(params, 278.15)
+    rate = np.exp(-50_000.0 / (8.314462618 * surface[10:]))
+    expected = np.trapezoid(rate, dx=60.0)
+    found = states.browned[-1] - states.browned[15]
+    np.testing.assert_allclose(found, expected, rtol=0.01)
+
+
+def test_the_surface_reads_a_frozen_parameter() -> None:
+    held = Roast(RoastParams(0.05, 1.3e-7, frozen(6e-6), 453.15, 1.0, 5e4))
+    state = ROAST.start(278.15)
+    np.testing.assert_allclose(held.surface(state), ROAST.surface(state), rtol=1e-12)

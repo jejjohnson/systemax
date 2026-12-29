@@ -11,6 +11,56 @@ import jax.numpy as jnp
 from jaxtyping import Array, ArrayLike, Float
 
 
+# R in J/(mol K), exact since the SI of 2019
+_GAS_CONSTANT = 8.31446261815324
+
+
+def arrhenius(
+    temperature: Float[ArrayLike, "*#batch"],
+    prefactor: Float[ArrayLike, "*#batch"],
+    barrier: Float[ArrayLike, "*#batch"],
+) -> Float[Array, "*batch"]:
+    """How the constant of a reaction grows with temperature: k = A exp(−E_a/(R T)).
+
+    It assumes one barrier, the same at every temperature. What comes back is a
+    constant for another rule, such as `first_order`.
+
+    Args:
+        temperature: The absolute temperature T, in K and above zero.
+        prefactor: The constant with no barrier in the way, A, per unit of time.
+        barrier: The energy that a mole of the reaction needs, E_a in J/mol.
+
+    Returns:
+        The constant k, in the unit of the prefactor.
+
+    Examples:
+        A barrier of 50 kJ/mol lets 3 in 10 million through at 400 K:
+
+        >>> import jax.numpy as jnp
+        >>> from systemax.rules import arrhenius
+        >>> constant = arrhenius(400.0, 1.0, 50000.0)
+        >>> bool(jnp.allclose(constant, 2.96e-7, rtol=1e-2, atol=0.0))
+        True
+
+        With no barrier, the constant is the prefactor at any temperature:
+
+        >>> constants = arrhenius(jnp.array([300.0, 400.0]), 2.0, 0.0)
+        >>> bool(jnp.allclose(constants, 2.0))
+        True
+
+    References:
+        Arrhenius, S. (1889). Über die Reaktionsgeschwindigkeit bei der
+        Inversion von Rohrzucker durch Säuren. Zeitschrift für Physikalische
+        Chemie 4U, 226-248. doi:10.1515/zpch-1889-0416
+    """
+    # R T
+    thermal_energy = jnp.multiply(_GAS_CONSTANT, temperature)
+    # E_a/(R T)
+    exponent = jnp.divide(barrier, thermal_energy)
+    # k = A exp(−E_a/(R T))
+    return jnp.multiply(prefactor, jnp.exp(-exponent))
+
+
 def first_order(
     amount: Float[ArrayLike, "*#batch"], constant: Float[ArrayLike, "*#batch"]
 ) -> Float[Array, "*batch"]:
