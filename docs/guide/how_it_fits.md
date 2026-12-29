@@ -31,7 +31,7 @@ The constant belongs to the system, and so does the trust. For a radioactive tra
 
 A [`Flow`](xref:api#systemax.core.Flow) takes the rate out of one stock and puts it into another. With $r$ the rate, the source changes by $-r$ and the target by $+r$, so their sum never changes, whatever the rate says. It is the finite-volume idea with boxes for cells: write the flux once, and the budget closes.
 
-An end may be `None`, for what comes from outside the system or leaves it. The systems here avoid that and keep a last stock (`over`, `gone`, or the `oven` that the heat came from), so a test can check that [`total`](xref:api#systemax.core.total) stays the same.
+An end may be `None`, for what comes from outside the system or leaves it. The systems here avoid that and keep a last stock (`over`, `gone`, or the `oven` that the heat came from), so a test can check that [`total`](xref:api#systemax.core.total) stays the same. The roast has one exception: its `browned` counts a reaction and not heat, so it has no source, and only the stocks of heat are added up.
 
 ## A system puts them together
 

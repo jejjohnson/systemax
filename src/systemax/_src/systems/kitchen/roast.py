@@ -12,14 +12,14 @@ from jaxtyping import Array, ArrayLike
 from systemax._src.core.flow import Flow, FlowModel
 from systemax._src.core.terms import Term
 from systemax._src.core.types import Params, State, as_parameter
-from systemax._src.rules.chemistry import arrhenius, first_order
+from systemax._src.rules.chemistry import arrhenius
 from systemax._src.rules.physics import exchange
 
 
 # --- where a ball is cut into three, as shares of its radius ---
 # These two cuts were chosen so that three zones follow the exact solution: the
 # minute the centre is done is within 4 % of it with an oven's air around the
-# food, and within 6 % with none in the way, in the ovens of `test_three_zones_follow_the_exact_ball`.
+# food, and within 6 % with none in the way, for the ovens in the tests.
 _INNER_CUT = 0.3
 _OUTER_CUT = 0.75
 
@@ -40,18 +40,18 @@ _CRUST_RADIUS = _mean_radius(_OUTER_CUT, 1.0)
 
 
 class RoastState(State):
-    """Where the heat is, and how much of the surface is still raw.
+    """Where the heat is, and how far the crust has browned.
 
     Each zone's heat is its temperature times its share of the piece, in K, so
-    the three add up to the average temperature of the food.
+    the three add up to the average temperature of the food. ``browned`` is not
+    heat and has no unit: it is the browning reaction added up over the cook.
     """
 
     centre: Array
     middle: Array
     crust: Array
     oven: Array
-    raw: Array
-    brown: Array
+    browned: Array
 
 
 class RoastParams(Params):
@@ -65,7 +65,7 @@ class RoastParams(Params):
         transfer: How fast heat crosses from the air to the surface, u in m/s,
             as a transfer velocity does at the sea surface: h/(ρ c). A habit: it
             stands for the fan, the tin and the glow of the walls. With
-            ``jnp.inf`` the surface is as hot as the oven at once.
+            ``jnp.inf`` the surface is as hot as the oven at once. Above zero.
         oven: The temperature of the oven, in K. A setting.
         browning: The browning constant with no barrier in the way, A in 1/s. A
             measured curve, fitted to one recipe.
@@ -77,8 +77,8 @@ class RoastParams(Params):
     spread: Any = eqx.field(converter=as_parameter)
     transfer: Any = eqx.field(converter=as_parameter)
     oven: Any = eqx.field(converter=as_parameter)
-    browning: Any = eqx.field(converter=as_parameter, default=1.0)
-    barrier: Any = eqx.field(converter=as_parameter, default=50000.0)
+    browning: Any = eqx.field(converter=as_parameter)
+    barrier: Any = eqx.field(converter=as_parameter)
 
 
 def _conductance(params: RoastParams, area: float, distance: float) -> Array:
@@ -120,17 +120,16 @@ def _surface(state: RoastState, params: RoastParams) -> Array:
 
 
 def _browning(state: RoastState, params: RoastParams) -> Array:
-    constant = arrhenius(_surface(state, params), params.browning, params.barrier)
-    return first_order(state.raw, constant)
+    return arrhenius(_surface(state, params), params.browning, params.barrier)
 
 
 class Roast(FlowModel):
     """Heat enters a round piece of food, reaches its centre, and browns its crust.
 
-    d(vᵢ Tᵢ)/dt = kᵢ₊ (Tᵢ₊₁ − Tᵢ) − kᵢ₋ (Tᵢ − Tᵢ₋₁), dP/dt = −k(Tₛ) P
+    d(vᵢ Tᵢ)/dt = kᵢ₊ (Tᵢ₊₁ − Tᵢ) − kᵢ₋ (Tᵢ − Tᵢ₋₁), dB/dt = k(Tₛ)
 
     for three zones of temperature Tᵢ, each a share vᵢ of the piece, the oven
-    outside the last, a surface at Tₛ, and P the share of it still raw. The
+    outside the last, a surface at Tₛ, and B the browning so far. The
     stock ``oven`` counts the heat the oven has gained, so it falls below zero.
     Time is in seconds.
 
@@ -145,7 +144,12 @@ class Roast(FlowModel):
         >>> import diffrax as dfx
         >>> import jax.numpy as jnp
         >>> params = RoastParams(
-        ...     radius=0.05, spread=1.3e-7, transfer=6e-6, oven=453.15
+        ...     radius=0.05,
+        ...     spread=1.3e-7,
+        ...     transfer=6e-6,
+        ...     oven=453.15,
+        ...     browning=1.0,
+        ...     barrier=50000.0,
         ... )
         >>> model = Roast(params)
         >>> hours = 3600.0 * jnp.arange(3)
@@ -168,7 +172,7 @@ class Roast(FlowModel):
         Flow("oven", "crust", _oven_to_crust)
         + Flow("crust", "middle", _crust_to_middle)
         + Flow("middle", "centre", _middle_to_centre)
-        + Flow("raw", "brown", _browning)
+        + Flow(None, "browned", _browning)
     )
 
     def start(self, temperature: ArrayLike) -> RoastState:
@@ -179,8 +183,7 @@ class Roast(FlowModel):
             middle=_MIDDLE_SHARE * temperature,
             crust=_CRUST_SHARE * temperature,
             oven=jnp.zeros_like(temperature),
-            raw=jnp.ones_like(temperature),
-            brown=jnp.zeros_like(temperature),
+            browned=jnp.zeros_like(temperature),
         )
 
     def centre(self, states: RoastState) -> Array:
@@ -190,7 +193,3 @@ class Roast(FlowModel):
     def surface(self, states: RoastState) -> Array:
         """The temperature of the surface, in K, between the crust's and the oven's."""
         return _surface(states, paramax.unwrap(self.params))
-
-    def browning(self, states: RoastState) -> Array:
-        """How far the browning has gone, ∫ k(Tₛ) dt = −ln P, with no unit."""
-        return -jnp.log(states.raw)

@@ -91,7 +91,7 @@ current).
 |---|---|---|
 | `Roast` | class | Heat enters a round piece of food, reaches its centre, and browns its crust. |
 | `RoastParams` | class | The numbers of a round piece of food in an oven. |
-| `RoastState` | class | Where the heat is, and how much of the surface is still raw. |
+| `RoastState` | class | Where the heat is, and how far the crust has browned. |
 
 ### An epidemic: people who can fall ill, people who are ill, and people who were. (`systemax._src.systems.population.epidemic`)
 

@@ -7,8 +7,7 @@ flowchart LR
     oven -- "exchange" --> crust
     crust -- "exchange" --> middle
     middle -- "exchange" --> centre
-    raw -- "first_order" --> brown
-    crust -. "its surface sets the pace,<br/>through arrhenius" .-> raw
+    crust -. "its surface sets the pace,<br/>through arrhenius" .-> browned
 ```
 
 The heat passes through three zones, a coarse column model bent into a ball. Each step is [`exchange`](xref:api#systemax.rules.exchange): heat flows in proportion to the difference in temperature, as a gas crosses the sea surface in proportion to the difference in concentration.
@@ -16,10 +15,10 @@ The heat passes through three zones, a coarse column model bent into a ball. Eac
 $$
 \frac{d (v_i T_i)}{dt} = k_{i+1/2} (T_{i+1} - T_i) - k_{i-1/2} (T_i - T_{i-1})
 \qquad
-\frac{dP}{dt} = -A \, e^{-E_a / (R T_s)} \, P
+\frac{dB}{dt} = A \, e^{-E_a / (R T_s)}
 $$
 
-Here $v_i$ is the share of the piece in zone $i$, $T_s$ the temperature of the surface and $P$ the share of the surface that is still raw.
+Here $v_i$ is the share of the piece in zone $i$, $T_s$ the temperature of the surface and $B$ the browning so far: the reaction added up over the cook.
 
 | Number | Symbol | Unit | What kind of number |
 |---|---|---|---|
@@ -43,7 +42,12 @@ from systemax.systems import Roast, RoastParams
 minutes = jnp.arange(181)
 for setting in (120, 180, 240):
     params = RoastParams(
-        radius=0.05, spread=1.3e-7, transfer=6e-6, oven=setting + 273.15
+        radius=0.05,
+        spread=1.3e-7,
+        transfer=6e-6,
+        oven=setting + 273.15,
+        browning=1.0,
+        barrier=50000.0,
     )
     model = Roast(params)
     states = model.integrate(
@@ -55,16 +59,16 @@ for setting in (120, 180, 240):
     ).ys
     # the minute the centre reaches 63 °C
     done = jnp.interp(336.15, model.centre(states), minutes)
-    brown = jnp.interp(done, minutes, model.browning(states))
+    brown = jnp.interp(done, minutes, states.browned)
     print(setting, round(done.item()), round(1e4 * brown.item(), 1))
 # 120 82 2.0
 # 180 58 5.1
 # 240 48 11.9
 ```
 
-A hotter oven is sooner and browner. The browning, the last column in units of 1e-4, is a number to compare two cooks with. It is not a colour.
+A hotter oven is sooner and browner. The browning, the last column in units of 1e-4, is a number to compare two cooks with. It is not a colour, and the two browning numbers here are placeholders: fit them to a recipe before you read anything into it.
 
-The time step has to stay below about $0.05 \, L^2 / \alpha$, which is 16 minutes here and 40 seconds for a piece with a radius of 1 cm. That is the limit of any diffusion scheme: a thinner piece needs a shorter step.
+The time step has to stay below about $0.05 \, L^2 / \alpha$, which is 16 minutes here and 40 seconds for a piece with a radius of 1 cm. That is the limit of any explicit diffusion scheme: a thinner piece needs a shorter step.
 
 ## How far to trust it
 
@@ -72,9 +76,9 @@ It has not been tested on a real roast. What has been checked is the arithmetic:
 
 | Check | Result |
 |---|---|
-| The minute the centre is done, against the exact series for a ball | within 4 %, for a roast of 5 cm at 120 to 240 °C |
+| The minute the centre is done, against the exact series for a ball | within 4 %, for a radius of 5 cm, 120 to 240 °C and a transfer of 3e-6 to 1e-5 m/s |
 | The same, with a surface as hot as the oven at once | within 6 % |
-| The surface, after the first 15 minutes | within 2 K |
+| The surface in those same ovens, after the first 15 minutes | within 2 K; before that it can be 20 K off |
 | The heat the food gains, against the heat the oven gives | equal |
 
 The two radii where the ball is cut were chosen to come close to that series, so the first rows say how well three zones can do, not that the model is right about food.
