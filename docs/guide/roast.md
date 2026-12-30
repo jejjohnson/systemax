@@ -13,9 +13,10 @@ flowchart LR
 The heat passes through three zones, a coarse column model bent into a ball. Each step is [`exchange`](xref:api#systemax.rules.exchange): heat flows in proportion to the difference in temperature, as a gas crosses the sea surface in proportion to the difference in concentration.
 
 $$
-\frac{d (v_i T_i)}{dt} = k_{i+1/2} (T_{i+1} - T_i) - k_{i-1/2} (T_i - T_{i-1})
-\qquad
-\frac{dB}{dt} = A \, e^{-E_a / (R T_s)}
+\begin{aligned}
+\frac{d (v_i T_i)}{dt} &= k_{i+1/2} (T_{i+1} - T_i) - k_{i-1/2} (T_i - T_{i-1}) \\
+\frac{dB}{dt} &= A e^{-E_a / (R T_s)}
+\end{aligned}
 $$
 
 Here $v_i$ is the share of the piece in zone $i$, $T_s$ the temperature of the surface and $B$ the browning so far: the reaction added up over the cook.

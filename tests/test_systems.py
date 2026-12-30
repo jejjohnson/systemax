@@ -14,8 +14,11 @@ from jaxtyping import Array
 from scipy import optimize
 
 from systemax.core import Flow, frozen, total
+from systemax.exceptions import ValidationError
 from systemax.rules import first_order
 from systemax.systems import (
+    Account,
+    AccountParams,
     Cellar,
     CellarParams,
     Drug,
@@ -28,6 +31,8 @@ from systemax.systems import (
     QueueParams,
     Roast,
     RoastParams,
+    Roughness,
+    RoughnessParams,
     Training,
     TrainingParams,
 )
@@ -53,6 +58,11 @@ ROAST = Roast(
 _FITTED = dict(baseline=250.0, gain=0.025, cost=0.05, slow_days=42.0, fast_days=7.0)
 TRAINING = Training(TrainingParams(**_FITTED))
 WANTED = jnp.array([12.0, 30.0, 8.0, 20.0, 5.0, 14.0])
+PRICES = jnp.array([[50.0, 20.0], [55.0, 19.0], [40.0, 25.0], [42.0, 24.0]])
+PARTS = jnp.array([[0.5, 0.3]] * 4)
+RETURNS = jnp.array([0.004, -0.05, 0.02, 0.001, -0.006])
+ACCOUNT = Account(AccountParams(interest=0.001, fee=0.01))
+ROUGH = Roughness(RoughnessParams(usual=0.01, reaction=0.1, memory=20.0))
 DIARY = np.array([0.0, 50.0, 0.0, 80.0, 30.0, 0.0, 0.0, 120.0])
 
 
@@ -99,6 +109,18 @@ def _evening_out(params: QueueParams) -> Array:
 def _spoilt(params: CellarParams) -> Array:
     model = Cellar(params)
     return model.season(model.start(9.0), WANTED, jnp.full(6, 20.0)).wasted
+
+
+def _grown(params: AccountParams) -> Array:
+    model = Account(params)
+    when = jnp.array([True, False, True, True])
+    states = model.season(model.start(1000.0, 2), PRICES, PARTS, when)
+    return model.wealth(states, PRICES)
+
+
+def _rough(params: RoughnessParams) -> Array:
+    model = Roughness(params)
+    return 1e4 * model.season(model.start(), RETURNS).variance
 
 
 def _probed(params: RoastParams) -> Array:
@@ -199,6 +221,8 @@ def test_the_pool_only_scales_what_is_seen() -> None:
         (_season_powers, TrainingParams(**_FITTED)),
         (_spoilt, CellarParams(3.0)),
         (_evening_out, QueueParams(100.0, 30.0, 3.0, 0.25)),
+        (_grown, AccountParams(0.001, 0.01)),
+        (_rough, RoughnessParams(0.01, 0.1, 20.0)),
         (_probed, RoastParams(0.05, 1.3e-7, 6e-6, 453.15, 1.0, 5e4)),
         (_browned, RoastParams(0.05, 1.3e-7, 6e-6, 453.15, 1.0, 5e4)),
     ],
@@ -208,6 +232,8 @@ def test_the_pool_only_scales_what_is_seen() -> None:
         "training",
         "cellar",
         "queue",
+        "account",
+        "roughness",
         "roast-centre",
         "roast-crust",
     ],
@@ -572,6 +598,11 @@ def test_nobody_is_served_where_nobody_works() -> None:
     assert jnp.isfinite(slope).all()
 
 
+def _in_type(model: Roughness, kind: type) -> Any:
+    first = jax.tree.map(lambda leaf: leaf.astype(kind), model.start())
+    return model.season(first, RETURNS)
+
+
 @pytest.mark.parametrize("kind", [np.float32, np.float64])
 def test_a_diary_keeps_the_precision_of_the_state(kind: type) -> None:
     first = jnp.zeros((), kind)
@@ -582,5 +613,143 @@ def test_a_diary_keeps_the_precision_of_the_state(kind: type) -> None:
         queue.evening(queue.start(first), diary),
         cellar.season(cellar.start(first), WANTED[:3], diary),
         TRAINING.season(TRAINING.start(first), diary),
+        ACCOUNT.season(ACCOUNT.start(first, 2), PRICES, PARTS, jnp.ones(4, bool)),
+        _in_type(ROUGH, kind),
     )
     assert all(leaf.dtype == kind for leaf in jax.tree.leaves(states))
+
+
+# --- savings ---
+
+
+def test_cash_earns_compound_interest() -> None:
+    model = Account(AccountParams(interest=0.01, fee=0.0))
+    end = model.integrate(model.start(100.0, 1), 0.0, 30.0, 1.0).ys
+    np.testing.assert_allclose(end.cash[-1], 100.0 * np.exp(0.3), rtol=1e-9)
+
+
+def test_a_trade_costs_the_shares_and_the_fee() -> None:
+    model = Account(AccountParams(interest=0.0, fee=0.01))
+    bought = model.trade(model.start(1000.0, 2), PRICES[0], jnp.array([10.0, 5.0]))
+    # 10·50 + 5·20 = 600, and 1% of it is 6
+    np.testing.assert_allclose([bought.cash, bought.fees], [394.0, 6.0])
+    sold = model.trade(bought, PRICES[0], jnp.array([-10.0, -5.0]))
+    np.testing.assert_allclose([sold.cash, sold.fees], [988.0, 12.0])
+    np.testing.assert_allclose(sold.shares, 0.0)
+
+
+def test_only_prices_and_fees_change_the_wealth() -> None:
+    model = Account(AccountParams(interest=0.0, fee=0.01))
+    states = model.season(model.start(1000.0, 2), PRICES, PARTS, jnp.ones(4, bool))
+    wealth = model.wealth(states, PRICES)
+    held = jnp.sum(states.shares[:-1] * (PRICES[1:] - PRICES[:-1]), axis=-1)
+    np.testing.assert_allclose(jnp.diff(wealth), held - jnp.diff(states.fees))
+
+
+def test_rebalancing_gives_each_asset_its_share_of_the_wealth() -> None:
+    model = Account(AccountParams(interest=0.0, fee=0.01))
+    state = model.trade(model.start(1000.0, 2), PRICES[0], jnp.array([3.0, -4.0]))
+    after = model.rebalance(state, PRICES[1], PARTS[0])
+    np.testing.assert_allclose(
+        after.shares * PRICES[1], PARTS[0] * model.wealth(state, PRICES[1])
+    )
+
+
+def test_an_account_trades_only_on_the_days_it_is_told_to() -> None:
+    when = jnp.array([False, True, False, False])
+    states = ACCOUNT.season(ACCOUNT.start(1000.0, 2), PRICES, PARTS, when)
+    np.testing.assert_array_equal(states.shares[0], 0.0)
+    np.testing.assert_array_equal(states.shares[1], states.shares[3])
+    assert states.fees[0] == 0.0
+    assert states.fees[1] == states.fees[3] > 0.0
+
+
+@pytest.mark.parametrize("name", ["interest", "fee"])
+def test_many_accounts_are_each_one_alone(name: str) -> None:
+    usual = dict(interest=0.001, fee=0.01)
+    # as many accounts as days, so a mix-up of the two would not raise
+    values = usual[name] * np.arange(4.0)
+    when = jnp.ones(4, bool)
+    many = Account(AccountParams(**{**usual, name: values}))
+    found = many.season(many.start(1000.0, 2), PRICES[:, None], PARTS[:, None], when)
+    alone = Account(AccountParams(**{**usual, name: values[2]}))
+    one = alone.season(alone.start(1000.0, 2), PRICES, PARTS, when)
+    np.testing.assert_allclose(found.cash[:, 2], one.cash)
+    np.testing.assert_allclose(found.shares[:, 2], one.shares)
+    np.testing.assert_allclose(
+        many.wealth(found, PRICES[:, None])[:, 2], alone.wealth(one, PRICES)
+    )
+
+
+def test_the_roughness_is_garch_1_1() -> None:
+    # Bollerslev (1986): v_{n+1} = ω + α y_n² + β v_n
+    kept = np.exp(-1.0 / 20.0)
+    alpha, beta, omega = 0.1 * kept, 0.9 * kept, 1e-4 * (1.0 - kept)
+    expected = [1e-4]
+    for day_return in np.asarray(RETURNS[:-1]):
+        expected.append(omega + alpha * day_return**2 + beta * expected[-1])
+    states = ROUGH.season(ROUGH.start(), RETURNS)
+    np.testing.assert_allclose(states.variance, expected, rtol=1e-8)
+    np.testing.assert_allclose(ROUGH.swing(states), np.sqrt(expected), rtol=1e-8)
+
+
+def test_a_forecast_of_the_roughness_has_not_seen_its_own_day() -> None:
+    def forecast(returns: Array) -> Array:
+        return ROUGH.season(ROUGH.start(), returns).variance
+
+    reads = jax.jacrev(forecast)(RETURNS)
+    np.testing.assert_array_equal(jnp.triu(reads), 0.0)
+    assert (jnp.abs(jnp.diag(reads, -1)) > 0.0).all()
+
+
+@pytest.mark.parametrize("name", ["usual", "reaction", "memory"])
+def test_many_markets_are_each_one_alone(name: str) -> None:
+    usual = dict(usual=0.01, reaction=0.1, memory=20.0)
+    values = usual[name] * np.arange(1.0, 6.0)
+    many = Roughness(RoughnessParams(**{**usual, name: values}))
+    alone = Roughness(RoughnessParams(**{**usual, name: values[2]}))
+    # as many markets as days, so a mix-up of the two would not raise
+    np.testing.assert_allclose(
+        many.season(many.start(), RETURNS).variance[:, 2],
+        alone.season(alone.start(), RETURNS).variance,
+    )
+
+
+def test_prices_that_could_be_days_or_accounts_are_refused() -> None:
+    many = Account(AccountParams(interest=0.0, fee=np.arange(4.0) / 100.0))
+    states = many.season(many.start(1000.0, 2), PRICES, PARTS, jnp.ones(4, bool))
+    with pytest.raises(ValidationError, match="'prices' must have as many axes"):
+        many.wealth(states, PRICES)
+
+
+def test_an_account_starts_in_the_shape_of_its_parameters() -> None:
+    model = Account(AccountParams(interest=np.array([0.01, 0.02]), fee=0.0))
+    end = model.integrate(model.start(100.0, 1), 0.0, 3.0, 1.0).ys
+    np.testing.assert_allclose(end.cash[-1], 100.0 * np.exp([0.03, 0.06]), rtol=1e-9)
+
+
+@pytest.mark.parametrize("price", [0.0, np.nan])
+def test_a_missing_price_on_a_day_without_trades_changes_nothing(price: float) -> None:
+    prices = PRICES.at[2, 0].set(price)
+    when = jnp.array([True, False, False, True])
+
+    def last(cash: Array) -> Array:
+        states = ACCOUNT.season(ACCOUNT.start(cash, 2), prices, PARTS, when)
+        return ACCOUNT.wealth(states, PRICES)[-1]
+
+    value, slope = jax.value_and_grad(last)(jnp.array(1000.0))
+    # twice the cash is twice the wealth
+    np.testing.assert_allclose(slope, value / 1000.0)
+
+
+def test_an_asset_that_is_worth_nothing_is_given_up() -> None:
+    prices = PRICES.at[1:, 0].set(0.0)
+    states = ACCOUNT.season(ACCOUNT.start(1000.0, 2), prices, PARTS, jnp.ones(4, bool))
+    np.testing.assert_array_equal(states.shares[1:, 0], 0.0)
+    assert jnp.isfinite(states.cash).all()
+
+
+def test_an_account_can_have_a_season_of_no_days() -> None:
+    none = jnp.zeros((0, 2))
+    states = ACCOUNT.season(ACCOUNT.start(1000.0, 2), none, none, jnp.zeros(0, bool))
+    assert states.shares.shape == (0, 2)
