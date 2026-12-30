@@ -6,7 +6,7 @@ There are three layers, and each one knows only what is below it.
 flowchart BT
     rules["rules<br/>a rate from numbers"]
     core["core<br/>stocks, flows, models"]
-    systems["systems<br/>epidemic, drug, roast"]
+    systems["systems<br/>epidemic, drug, training, roast"]
     out["argminax, vardax, filterax<br/>fit and assimilate"]
     rules --> systems
     core --> systems
@@ -31,7 +31,7 @@ The constant belongs to the system, and so does the trust. For a radioactive tra
 
 A [`Flow`](xref:api#systemax.core.Flow) takes the rate out of one stock and puts it into another. With $r$ the rate, the source changes by $-r$ and the target by $+r$, so their sum never changes, whatever the rate says. It is the finite-volume idea with boxes for cells: write the flux once, and the budget closes.
 
-An end may be `None`, for what comes from outside the system or leaves it. The systems here avoid that and keep a last stock (`over`, `gone`, or the `oven` that the heat came from), so a test can check that [`total`](xref:api#systemax.core.total) stays the same. The roast has one exception: its `browned` counts a reaction and not heat, so it has no source, and only the stocks of heat are added up.
+An end may be `None`, for what comes from outside the system or leaves it. The epidemic, the drug and the roast avoid that and keep a last stock (`over`, `gone`, or the `oven` that the heat came from), so a test can check that [`total`](xref:api#systemax.core.total) stays the same. The roast has one exception: its `browned` counts a reaction and not heat, so it has no source, and only the stocks of heat are added up. In the body in training nothing is conserved, so its flows do end in `None`.
 
 ## A system puts them together
 

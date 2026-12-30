@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 from systemax._src.systems.body.drug import Drug, DrugParams, DrugState
+from systemax._src.systems.body.training import (
+    Training,
+    TrainingParams,
+    TrainingState,
+)
 from systemax._src.systems.kitchen.roast import Roast, RoastParams, RoastState
 from systemax._src.systems.population.epidemic import (
     Epidemic,
@@ -21,4 +26,7 @@ __all__ = [
     "Roast",
     "RoastParams",
     "RoastState",
+    "Training",
+    "TrainingParams",
+    "TrainingState",
 ]
