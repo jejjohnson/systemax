@@ -14,13 +14,19 @@ flowchart LR
 
 ## The cellar
 
-With $G$ the portions on the shelf, $D$ the portions that guests want in an evening and $\tau$ the shelf life:
+With $G$ the portions on the shelf and $\tau$ the shelf life, goods go off:
 
 $$
-\frac{dG}{dt} = -\frac{G}{\tau} \qquad \text{and in an evening} \qquad G \leftarrow G - \min(G, D)
+\frac{dG}{dt} = -\frac{G}{\tau}
 $$
 
-Goods go off by [`first_order`](xref:api#systemax.rules.first_order), the rule that takes a drug out of the blood. What was bought is on the shelf, sold or wasted, and that balance holds to rounding.
+In an evening guests want $D$ portions, and the shelf jumps:
+
+$$
+G \leftarrow G - \min(G, D)
+$$
+
+The first is [`first_order`](xref:api#systemax.rules.first_order), the rule that takes a drug out of the blood. What was bought is on the shelf, sold or wasted, and that balance holds to rounding.
 
 | Number | Symbol | Unit | What kind of number |
 |---|---|---|---|
