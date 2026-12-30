@@ -16,7 +16,7 @@ The [capability index](capabilities.md) lists every public name on one page, wit
 |---|---|
 | [Core](core.md) | `State`, `Params`, `Flow`, `FlowModel`, `Term` and its algebra, `Model`, `TermModel`, `frozen`, `total` |
 | [Rules](rules.md) | `arrhenius`, `exchange`, `first_order`, `limited`, `mass_action` |
-| [Systems](systems.md) | `Epidemic`, `Drug`, `Training`, `Roast`, `Cellar`, `Queue`, with their states and parameters |
+| [Systems](systems.md) | `Epidemic`, `Drug`, `Training`, `Roast`, `Cellar`, `Queue`, `Account`, `Roughness`, with their states and parameters |
 | [Exceptions](exceptions.md) | `SystemaxError`, `ValidationError` |
 
 ## Package overview

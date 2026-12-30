@@ -44,5 +44,6 @@ These are the new cases in each of eight weeks, for a pool of 300.
 | Cook a roast, and see where the model stops | [The roast](guide/roast.md) |
 | Follow a body in training, and see what tests can't tell | [Training](guide/training.md) |
 | Stock a bar and staff its counter | [A bar](guide/bar.md) |
+| Keep an account, or follow how rough a market is | [Savings](guide/savings.md) |
 | Add a system of my own | [Write a new system](guide/new_system.md) |
 | Look up a name | [API reference](xref:api#systemax.core) |

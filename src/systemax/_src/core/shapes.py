@@ -10,6 +10,20 @@ from jaxtyping import ArrayLike
 from systemax._src.core.types import Params, State
 
 
+def common_shape(params: Params, *amounts: ArrayLike) -> tuple[int, ...]:
+    """The shape that all the parameters and amounts broadcast to.
+
+    Args:
+        params: The parameters, wrapped or not.
+        *amounts: The stocks and inputs of one time.
+
+    Returns:
+        The common shape.
+    """
+    numbers = jax.tree.leaves(paramax.unwrap(params))
+    return jnp.broadcast_shapes(*(jnp.shape(x) for x in (*numbers, *amounts)))
+
+
 def spread[S: State](state: S, params: Params, *amounts: ArrayLike) -> S:
     """The state in the shape of all the parameters and amounts it will meet.
 
@@ -25,8 +39,7 @@ def spread[S: State](state: S, params: Params, *amounts: ArrayLike) -> S:
     Returns:
         The same state, each stock repeated to the common shape.
     """
-    numbers = jax.tree.leaves((state, paramax.unwrap(params)))
-    shape = jnp.broadcast_shapes(*(jnp.shape(x) for x in (*numbers, *amounts)))
+    shape = common_shape(params, *jax.tree.leaves(state), *amounts)
     return jax.tree.map(lambda stock: jnp.broadcast_to(stock, shape), state)
 
 

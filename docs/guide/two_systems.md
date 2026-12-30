@@ -24,7 +24,11 @@ GeoBench has its own version of both models, in NumPy, which shares no code with
 [`Epidemic`](xref:api#systemax.systems.Epidemic) has three stocks, as shares of the people who can fall ill at all: the well $S$, the ill $I$ and those who are over it $R$.
 
 $$
-\frac{dS}{dt} = -\beta S I \qquad \frac{dI}{dt} = \beta S I - \gamma I \qquad \frac{dR}{dt} = \gamma I
+\begin{aligned}
+\frac{dS}{dt} &= -\beta S I \\
+\frac{dI}{dt} &= \beta S I - \gamma I \\
+\frac{dR}{dt} &= \gamma I
+\end{aligned}
 $$
 
 | Number | Symbol | Unit | What kind of number |
@@ -42,7 +46,11 @@ The ratio $R_0 = \beta / \gamma$ says how many people one ill person infects at 
 [`Drug`](xref:api#systemax.systems.Drug) follows one swallowed dose, in mg for each kilogram of the person: in the gut $G$, in the blood $B$, and gone $X$.
 
 $$
-\frac{dG}{dt} = -k_a G \qquad \frac{dB}{dt} = k_a G - k_e B \qquad \frac{dX}{dt} = k_e B
+\begin{aligned}
+\frac{dG}{dt} &= -k_a G \\
+\frac{dB}{dt} &= k_a G - k_e B \\
+\frac{dX}{dt} &= k_e B
+\end{aligned}
 $$
 
 | Number | Symbol | Unit | What kind of number |

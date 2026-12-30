@@ -15,7 +15,11 @@ flowchart LR
 Each session leaves two traces: a lasting gain and a tiredness that fades faster. Both fade by [`first_order`](xref:api#systemax.rules.first_order), the rule that takes a drug out of the blood, so this system needed no new rule.
 
 $$
-\frac{dF}{dt} = -\frac{F}{\tau_1} \qquad \frac{dH}{dt} = -\frac{H}{\tau_2} \qquad p = p_0 + F - H
+\begin{aligned}
+\frac{dF}{dt} &= -\frac{F}{\tau_1} \\
+\frac{dH}{dt} &= -\frac{H}{\tau_2} \\
+p &= p_0 + F - H
+\end{aligned}
 $$
 
 Between sessions the two fade. At a session of load $w$ the state jumps: $F \leftarrow F + k_1 w$ and $H \leftarrow H + k_2 w$. If you know data assimilation, it is the same loop: a forecast for a day, then an update.

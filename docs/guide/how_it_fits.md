@@ -6,7 +6,7 @@ There are three layers, and each one knows only what is below it.
 flowchart BT
     rules["rules<br/>a rate from numbers"]
     core["core<br/>stocks, flows, models"]
-    systems["systems<br/>epidemic, drug, training, roast, bar"]
+    systems["systems<br/>epidemic, drug, training, roast, bar, savings"]
     out["argminax, vardax, filterax<br/>fit and assimilate"]
     rules --> systems
     core --> systems
