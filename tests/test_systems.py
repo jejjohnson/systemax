@@ -265,6 +265,7 @@ def test_the_pool_only_scales_what_is_seen() -> None:
     ],
 )
 def test_the_gradient_agrees_with_finite_differences(observe: Any, params: Any) -> None:
+    @eqx.filter_jit  # compiled once, not once for each number
     def cost(candidate: Any) -> Array:
         # 𝒥(θ) = ∑_i y_i(θ)²
         return jnp.sum(observe(candidate) ** 2)
