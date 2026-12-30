@@ -11,6 +11,7 @@ import paramax
 from jaxtyping import Array, ArrayLike, Float, Real
 
 from systemax._src.core.flow import Flow, FlowModel
+from systemax._src.core.shapes import keep_precision, spread
 from systemax._src.core.terms import Term
 from systemax._src.core.types import Params, State, as_parameter, as_stock
 from systemax._src.rules.chemistry import first_order
@@ -184,18 +185,14 @@ class Training(FlowModel):
         """
         params = paramax.unwrap(self.params)
         # one shape for the whole squad, whichever of the numbers differs in it
-        squad = jnp.broadcast_shapes(
-            state.fitness.shape,
-            jnp.shape(load),
-            *(number.shape for number in jax.tree.leaves(params)),
-        )
+        state = spread(state, params, load)
         return TrainingState(
             # F ← F + k₁ w
-            fitness=jnp.broadcast_to(state.fitness + params.gain * load, squad),
+            fitness=state.fitness + params.gain * load,
             # H ← H + k₂ w
-            fatigue=jnp.broadcast_to(state.fatigue + params.cost * load, squad),
+            fatigue=state.fatigue + params.cost * load,
             # S ← S + w
-            season_load=jnp.broadcast_to(state.season_load + load, squad),
+            season_load=state.season_load + load,
         )
 
     def season(
@@ -222,12 +219,11 @@ class Training(FlowModel):
             state: TrainingState, load: Float[Array, "*#batch"]
         ) -> tuple[TrainingState, TrainingState]:
             faded = self.step(state, 1.0)
-            trained = self.train(faded, load)
+            trained = keep_precision(self.train(faded, load), state)
             return trained, trained
 
         loads = as_stock(loads)
-        # a session of nothing gives the state the shape of the squad
-        state = self.train(state, jnp.zeros(loads.shape[1:], loads.dtype))
+        state = spread(state, self.params, jnp.zeros(loads.shape[1:]))
         _, states = jax.lax.scan(day, state, loads)
         return states
 

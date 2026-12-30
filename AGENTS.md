@@ -4,7 +4,7 @@ Standing instructions for **every** coding agent working in this repository (Cla
 
 ## What this repo is
 
-systemax holds small models of systems, in JAX: how amounts move between stocks. Its first systems are an epidemic, a drug in the body, a body in training and a roast in the oven. It is the shared modelling layer below sesmax, which keeps the Earth system: what does not need a grid lives here.
+systemax holds small models of systems, in JAX: how amounts move between stocks. Its first systems are an epidemic, a drug in the body, a body in training, a roast in the oven and a bar. It is the shared modelling layer below sesmax, which keeps the Earth system: what does not need a grid lives here.
 
 Three ideas hold it together:
 
@@ -19,9 +19,9 @@ It is one package, `src/systemax/`. Logic lives in `systemax._src.<layer>`, and 
 | Module | Owns |
 |---|---|
 | `exceptions.py` | `SystemaxError` and its subclass `ValidationError` (also a `ValueError`) |
-| `rules.py` | the rules, one file per science in `_src/rules/`: `first_order`, `mass_action`, `arrhenius`, `exchange` |
+| `rules.py` | the rules, one file per science in `_src/rules/`: `first_order`, `mass_action`, `arrhenius`, `exchange`, `limited` |
 | `core.py` | the contract: `State`, `Params`, `Term` and its algebra, `Flow`, `Model`, `TermModel`, `FlowModel`, `total` |
-| `systems.py` | the systems, one folder per system and one file per application in `_src/systems/`: `population/epidemic.py`, `body/drug.py`, `body/training.py`, `kitchen/roast.py` |
+| `systems.py` | the systems, one folder per system and one file per application in `_src/systems/`: `population/epidemic.py`, `body/drug.py`, `body/training.py`, `kitchen/roast.py`, `economy/bar.py` |
 
 `core` and `rules` do not import each other.
 

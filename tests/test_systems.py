@@ -16,12 +16,16 @@ from scipy import optimize
 from systemax.core import Flow, frozen, total
 from systemax.rules import first_order
 from systemax.systems import (
+    Cellar,
+    CellarParams,
     Drug,
     DrugParams,
     DrugState,
     Epidemic,
     EpidemicParams,
     EpidemicState,
+    Queue,
+    QueueParams,
     Roast,
     RoastParams,
     Training,
@@ -48,6 +52,7 @@ ROAST = Roast(
 
 _FITTED = dict(baseline=250.0, gain=0.025, cost=0.05, slow_days=42.0, fast_days=7.0)
 TRAINING = Training(TrainingParams(**_FITTED))
+WANTED = jnp.array([12.0, 30.0, 8.0, 20.0, 5.0, 14.0])
 DIARY = np.array([0.0, 50.0, 0.0, 80.0, 30.0, 0.0, 0.0, 120.0])
 
 
@@ -83,6 +88,17 @@ def _roast(params: RoastParams, start: float = 278.15) -> tuple[Roast, Any]:
 def _browned(params: RoastParams) -> Array:
     _, states = _roast(params)
     return 1e3 * states.browned[::30]
+
+
+def _evening_out(params: QueueParams) -> Array:
+    model = Queue(params)
+    hours = model.evening(model.start(), jnp.array([40.0, 130.0, 60.0]))
+    return jnp.stack([hours.served, hours.left, model.wait(hours)])
+
+
+def _spoilt(params: CellarParams) -> Array:
+    model = Cellar(params)
+    return model.season(model.start(9.0), WANTED, jnp.full(6, 20.0)).wasted
 
 
 def _probed(params: RoastParams) -> Array:
@@ -181,10 +197,20 @@ def test_the_pool_only_scales_what_is_seen() -> None:
         (_weekly, EpidemicParams(contact=0.55, recovery=0.4, pool=300.0)),
         (_levels, DrugParams(absorption=1.5, loss=0.08, volume=0.5)),
         (_season_powers, TrainingParams(**_FITTED)),
+        (_spoilt, CellarParams(3.0)),
+        (_evening_out, QueueParams(100.0, 30.0, 3.0, 0.25)),
         (_probed, RoastParams(0.05, 1.3e-7, 6e-6, 453.15, 1.0, 5e4)),
         (_browned, RoastParams(0.05, 1.3e-7, 6e-6, 453.15, 1.0, 5e4)),
     ],
-    ids=["epidemic", "drug", "training", "roast-centre", "roast-crust"],
+    ids=[
+        "epidemic",
+        "drug",
+        "training",
+        "cellar",
+        "queue",
+        "roast-centre",
+        "roast-crust",
+    ],
 )
 def test_the_gradient_agrees_with_finite_differences(observe: Any, params: Any) -> None:
     def cost(candidate: Any) -> Array:
@@ -246,8 +272,14 @@ def test_new_cases_are_the_infections_of_the_week() -> None:
 
 @pytest.mark.parametrize(
     "model",
-    [Epidemic(EpidemicParams(0.6, 0.4)), Drug(DrugParams(1.5, 0.08, 0.5)), ROAST],
-    ids=["epidemic", "drug", "roast"],
+    [
+        Epidemic(EpidemicParams(0.6, 0.4)),
+        Drug(DrugParams(1.5, 0.08, 0.5)),
+        ROAST,
+        Queue(QueueParams(100.0, 30.0, 3.0, 0.25)),
+        Cellar(CellarParams(3.0)),
+    ],
+    ids=["epidemic", "drug", "roast", "queue", "cellar"],
 )
 def test_the_start_keeps_the_precision_of_an_array(model: Any) -> None:
     """The tests run in float64, which a float32 array must not become."""
@@ -412,3 +444,143 @@ def test_a_squad_is_each_person_alone(name: str, shared: bool) -> None:
 def test_training_takes_a_diary_of_whole_numbers() -> None:
     whole = TRAINING.season(TRAINING.start(), DIARY.astype(int))
     np.testing.assert_allclose(TRAINING.power(whole), _season_powers(TRAINING.params))
+
+
+# --- the bar ---
+
+
+def test_what_was_bought_is_on_the_shelf_sold_or_wasted() -> None:
+    model = Cellar(CellarParams(2.0))
+    states = model.season(model.start(9.0), WANTED, jnp.full(6, 20.0))
+    there = states.shelf + states.sold + states.wasted
+    np.testing.assert_allclose(states.bought, there, rtol=1e-12)
+    np.testing.assert_allclose(states.sold + states.missed, np.cumsum(WANTED))
+    # the first day by hand: 9 exp(−1/2) are left, then 20 are there and 12 sell
+    np.testing.assert_allclose(states.wasted[0], 9.0 * -np.expm1(-0.5), rtol=1e-4)
+    np.testing.assert_allclose(states.shelf[0], 8.0)
+
+
+def test_the_till_shows_the_smaller_of_shelf_and_demand() -> None:
+    model = Cellar(CellarParams(2.0))
+    states = model.season(model.start(), WANTED, jnp.full(6, 20.0))
+    np.testing.assert_allclose(model.till(states), np.minimum(WANTED, 20.0))
+    second = jax.tree.map(lambda leaf: leaf[3:], states)
+    np.testing.assert_allclose(
+        model.till(second, before=states.sold[2]), np.minimum(WANTED, 20.0)[3:]
+    )
+
+
+def test_a_full_shelf_is_not_filled_up_further() -> None:
+    model = Cellar(CellarParams(1000.0))
+    states = model.season(model.start(50.0), WANTED[:1], jnp.array([20.0]))
+    np.testing.assert_allclose(states.bought, 50.0)
+
+
+def test_the_cheapest_level_covers_the_share_of_days_that_theory_gives() -> None:
+    # q = c_m/(c_m + c_w (1 − exp(−1/τ))), after Arrow, Harris and Marschak (1951)
+    wanted = np.random.default_rng(0).poisson(40.0, 4000).astype(float)
+    levels = np.arange(40.0, 60.0)
+    model = Cellar(CellarParams(3.0))
+    states = model.season(
+        model.start(), wanted[:, None], np.broadcast_to(levels, (4000, 20))
+    )
+    cost = 4.0 * states.missed[-1] + 1.0 * states.wasted[-1]
+    share = 4.0 / (4.0 + 1.0 * -np.expm1(-1.0 / 3.0))
+    # the sampling error of a quantile at 93% of 4000 days is well below one
+    assert abs(levels[int(jnp.argmin(cost))] - np.quantile(wanted, share)) <= 1.0
+
+
+def _waiting_by_chance(arrivals: float, pace: float, staff: int, patience: float):
+    """The mean number who wait, from the balance of a birth and death chain."""
+    many = np.arange(1, 3000)
+    leaving = pace * np.minimum(many, staff) + np.maximum(many - staff, 0) / patience
+    # p_k = p_{k−1} λ/(μ min(k, n) + θ max(k − n, 0))
+    log_share = np.concatenate([[0.0], np.cumsum(np.log(arrivals / leaving))])
+    share = np.exp(log_share - log_share.max())
+    return np.maximum(np.arange(3000) - staff, 0) @ share / share.sum()
+
+
+@pytest.mark.parametrize(
+    ("arrivals", "staff", "off_by"),
+    # a rush at a large counter, one at a small counter, and a counter that
+    # can just keep up, where chance is all there is
+    [(1200.0, 30, 1e-3), (120.0, 3, 0.5), (90.0, 3, 3.0)],
+)
+def test_the_queue_against_guests_who_come_by_chance(
+    arrivals: float, staff: int, off_by: float
+) -> None:
+    model = Queue(QueueParams(arrivals, 30.0, staff, 0.25))
+    hours = model.evening(model.start(), jnp.full(8, arrivals))
+    waiting = max(float(hours.counter[-1]) - staff, 0.0)
+    exact = _waiting_by_chance(arrivals, 30.0, staff, 0.25)
+    assert abs(waiting - exact) < off_by
+    # without chance the queue is never too long
+    assert waiting < exact + 1e-3
+
+
+def test_every_guest_is_at_the_counter_served_or_gone() -> None:
+    model = Queue(QueueParams(100.0, 30.0, 3.0, 0.25))
+    arrivals = jnp.array([20.0, 130.0, 60.0])
+    states = model.evening(model.start(2.0), arrivals)
+    np.testing.assert_allclose(total(states), 2.0 + np.cumsum(arrivals), rtol=1e-12)
+    # and one evening of steady arrivals is what the parameters alone give
+    steady = model.evening(model.start(2.0), jnp.full(3, 100.0))
+    alone = model.integrate(model.start(2.0), 0.0, 3.0, 1.0 / 60.0).ys
+    np.testing.assert_allclose(steady.left[-1], alone.left[-1], rtol=1e-6)
+
+
+def test_the_wait_is_the_time_in_which_those_ahead_are_gone() -> None:
+    # nobody else comes: the 20 who wait are served or give up after w hours
+    model = Queue(QueueParams(0.0, 30.0, 3.0, 0.25))
+    start = model.start(23.0)
+    end = model.integrate(start, 0.0, model.wait(start), 1e-3).ys
+    np.testing.assert_allclose(end.counter[-1], 3.0, rtol=1e-6)
+
+
+@pytest.mark.parametrize("name", ["arrivals", "pace", "staff", "patience"])
+def test_many_counters_are_each_one_alone(name: str) -> None:
+    usual = dict(arrivals=100.0, pace=30.0, staff=3.0, patience=0.25)
+    values = usual[name] * np.array([0.8, 1.0, 1.2])
+    arrivals = jnp.array([40.0, 130.0, 60.0])
+    many = Queue(QueueParams(**{**usual, name: values}))
+    found = many.wait(many.evening(many.start(), arrivals))
+    alone = Queue(QueueParams(**{**usual, name: values[2]}))
+    np.testing.assert_allclose(
+        found[:, 2], alone.wait(alone.evening(alone.start(), arrivals)), rtol=1e-12
+    )
+
+
+def test_goods_with_other_shelf_lives_are_each_one_alone() -> None:
+    lives, levels = np.array([1.5, 3.0, 9.0]), jnp.full(6, 20.0)
+    many = Cellar(CellarParams(lives))
+    found = many.season(many.start(5.0), WANTED, levels).wasted
+    alone = Cellar(CellarParams(9.0))
+    np.testing.assert_allclose(
+        found[:, 2], alone.season(alone.start(5.0), WANTED, levels).wasted
+    )
+
+
+def test_nobody_is_served_where_nobody_works() -> None:
+    model = Queue(QueueParams(100.0, 30.0, jnp.array([0.0, 3.0]), 0.25))
+    np.testing.assert_allclose(model.wait(model.start()), [jnp.inf, 0.0])
+
+    def busy(staff: Array) -> Array:
+        open_ = Queue(QueueParams(100.0, 30.0, staff, 0.25))
+        return open_.wait(open_.start(8.0))[1]
+
+    slope = jax.grad(busy)(jnp.array([0.0, 3.0]))
+    assert jnp.isfinite(slope).all()
+
+
+@pytest.mark.parametrize("kind", [np.float32, np.float64])
+def test_a_diary_keeps_the_precision_of_the_state(kind: type) -> None:
+    first = jnp.zeros((), kind)
+    diary = jnp.full(3, 20.0, jnp.float32)
+    queue = Queue(QueueParams(100.0, 30.0, 3.0, 0.25))
+    cellar = Cellar(CellarParams(3.0))
+    states = (
+        queue.evening(queue.start(first), diary),
+        cellar.season(cellar.start(first), WANTED[:3], diary),
+        TRAINING.season(TRAINING.start(first), diary),
+    )
+    assert all(leaf.dtype == kind for leaf in jax.tree.leaves(states))

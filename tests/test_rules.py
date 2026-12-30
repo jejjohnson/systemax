@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from hypothesis import given, strategies as st
 
-from systemax.rules import arrhenius, exchange, first_order, mass_action
+from systemax.rules import arrhenius, exchange, first_order, limited, mass_action
 
 
 AMOUNTS = st.floats(0.0, 1e3)
@@ -20,6 +20,8 @@ CONSTANTS = st.floats(0.0, 1e2)
 #: Each rule with numbers to evaluate it at.
 CASES = [
     (arrhenius, (400.0, 3.0, 50_000.0)),
+    (limited, (2.0, 3.0, 30.0)),
+    (limited, (8.0, 3.0, 30.0)),
     (exchange, (3.0, 7.0, 0.25)),
     (first_order, (3.0, 0.5)),
     (mass_action, (3.0, 4.0, 0.5)),
@@ -52,6 +54,13 @@ def test_exchange_is_k_times_the_difference() -> None:
     assert jnp.array_equal(exchange(warm, 2.0, 0.5), jnp.array([1.0, 0.0, -0.5]))
     # ∂r/∂x = k, ∂r/∂y = −k
     assert jax.grad(exchange, argnums=(0, 1))(3.0, 7.0, 0.25) == (0.25, -0.25)
+
+
+def test_limited_is_first_order_up_to_the_capacity_and_steady_beyond_it() -> None:
+    amounts = jnp.array([0.0, 1.0, 3.0, 4.0, 100.0])
+    found = limited(amounts, 3.0, 2.0)
+    np.testing.assert_allclose(found[:3], first_order(amounts[:3], 2.0))
+    np.testing.assert_allclose(found[2:], 6.0)
 
 
 def test_arrhenius_is_a_line_in_one_over_temperature() -> None:
