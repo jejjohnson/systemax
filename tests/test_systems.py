@@ -747,3 +747,9 @@ def test_an_asset_that_is_worth_nothing_is_given_up() -> None:
     states = ACCOUNT.season(ACCOUNT.start(1000.0, 2), prices, PARTS, jnp.ones(4, bool))
     np.testing.assert_array_equal(states.shares[1:, 0], 0.0)
     assert jnp.isfinite(states.cash).all()
+
+
+def test_an_account_can_have_a_season_of_no_days() -> None:
+    none = jnp.zeros((0, 2))
+    states = ACCOUNT.season(ACCOUNT.start(1000.0, 2), none, none, jnp.zeros(0, bool))
+    assert states.shares.shape == (0, 2)

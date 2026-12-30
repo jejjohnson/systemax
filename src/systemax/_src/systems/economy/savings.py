@@ -234,7 +234,8 @@ class Account(FlowModel):
             The states, with the days along the first axis.
         """
         prices, weights = as_stock(prices), as_stock(weights)
-        state = self._widen(state, jnp.zeros((prices[0] * weights[0]).shape))
+        shape = jnp.broadcast_shapes(prices.shape[1:], weights.shape[1:])
+        state = self._widen(state, jnp.zeros(shape))
 
         def day(
             state: AccountState,
