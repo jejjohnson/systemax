@@ -12,6 +12,7 @@ import paramax
 from jaxtyping import Array, ArrayLike, Float, Real
 
 from systemax._src.core.flow import Flow, FlowModel
+from systemax._src.core.pieces import run_by_unit
 from systemax._src.core.shapes import keep_precision, spread
 from systemax._src.core.terms import Term
 from systemax._src.core.types import Params, State, as_parameter, as_stock
@@ -407,18 +408,7 @@ class Queue(FlowModel):
         """
         arrivals = as_stock(arrivals)
         state = spread(state, self.params, jnp.zeros(arrivals.shape[1:]))
-
-        def hour(
-            state: QueueState, coming: Float[Array, "*#batch"]
-        ) -> tuple[QueueState, QueueState]:
-            model = replace(self, params=replace(self.params, arrivals=coming))
-            run = model.integrate(state, 0.0, 1.0, dt)
-            after = jax.tree.map(lambda leaf: leaf[-1], run.ys)
-            state = keep_precision(after, state)
-            return state, state
-
-        _, states = jax.lax.scan(hour, state, arrivals)
-        return states
+        return run_by_unit(self, state, dt, arrivals=arrivals)
 
     def wait(self, states: QueueState) -> Float[Array, "*batch"]:
         """What is observed: how long a guest who comes now would wait, in hours.
