@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import diffrax as dfx
@@ -11,7 +12,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from jaxtyping import Array
-from scipy import optimize
+from scipy import linalg, optimize
 
 from systemax.core import Flow, frozen, total
 from systemax.exceptions import ValidationError
@@ -21,6 +22,8 @@ from systemax.systems import (
     AccountParams,
     Cellar,
     CellarParams,
+    Country,
+    CountryParams,
     Drug,
     DrugParams,
     DrugState,
@@ -63,6 +66,20 @@ PARTS = jnp.array([[0.5, 0.3]] * 4)
 RETURNS = jnp.array([0.004, -0.05, 0.02, 0.001, -0.006])
 ACCOUNT = Account(AccountParams(interest=0.001, fee=0.01))
 ROUGH = Roughness(RoughnessParams(usual=0.01, reaction=0.1, memory=20.0))
+_LAND = dict(
+    public=20.0,
+    exports=15.0,
+    lending=5.0,
+    tax=0.3,
+    imports=0.2,
+    hiring=0.25,
+    saving=0.5,
+    term=4.0,
+    pay=0.04,
+)
+COUNTRY = Country(CountryParams(**_LAND))
+BUYING = jnp.array([20.0, 30.0, 10.0, 25.0])
+LENDING = jnp.array([5.0, 0.0, 12.0, 6.0])
 DIARY = np.array([0.0, 50.0, 0.0, 80.0, 30.0, 0.0, 0.0, 120.0])
 
 
@@ -121,6 +138,13 @@ def _grown(params: AccountParams) -> Array:
 def _rough(params: RoughnessParams) -> Array:
     model = Roughness(params)
     return 1e4 * model.season(model.start(), RETURNS).variance
+
+
+def _paid(params: CountryParams) -> Array:
+    model = Country(params)
+    states = model.years(model.start(), BUYING, LENDING)
+    # an account of its own for each number that the wages do not read
+    return jnp.stack([model.jobs(states), 100.0 * states.banks, model.wages(states)])
 
 
 def _probed(params: RoastParams) -> Array:
@@ -223,6 +247,7 @@ def test_the_pool_only_scales_what_is_seen() -> None:
         (_evening_out, QueueParams(100.0, 30.0, 3.0, 0.25)),
         (_grown, AccountParams(0.001, 0.01)),
         (_rough, RoughnessParams(0.01, 0.1, 20.0)),
+        (_paid, CountryParams(**_LAND)),
         (_probed, RoastParams(0.05, 1.3e-7, 6e-6, 453.15, 1.0, 5e4)),
         (_browned, RoastParams(0.05, 1.3e-7, 6e-6, 453.15, 1.0, 5e4)),
     ],
@@ -234,11 +259,13 @@ def test_the_pool_only_scales_what_is_seen() -> None:
         "queue",
         "account",
         "roughness",
+        "country",
         "roast-centre",
         "roast-crust",
     ],
 )
 def test_the_gradient_agrees_with_finite_differences(observe: Any, params: Any) -> None:
+    @eqx.filter_jit  # compiled once, not once for each number
     def cost(candidate: Any) -> Array:
         # 𝒥(θ) = ∑_i y_i(θ)²
         return jnp.sum(observe(candidate) ** 2)
@@ -598,9 +625,8 @@ def test_nobody_is_served_where_nobody_works() -> None:
     assert jnp.isfinite(slope).all()
 
 
-def _in_type(model: Roughness, kind: type) -> Any:
-    first = jax.tree.map(lambda leaf: leaf.astype(kind), model.start())
-    return model.season(first, RETURNS)
+def _as(state: Any, kind: type) -> Any:
+    return jax.tree.map(lambda leaf: leaf.astype(kind), state)
 
 
 @pytest.mark.parametrize("kind", [np.float32, np.float64])
@@ -614,7 +640,8 @@ def test_a_diary_keeps_the_precision_of_the_state(kind: type) -> None:
         cellar.season(cellar.start(first), WANTED[:3], diary),
         TRAINING.season(TRAINING.start(first), diary),
         ACCOUNT.season(ACCOUNT.start(first, 2), PRICES, PARTS, jnp.ones(4, bool)),
-        _in_type(ROUGH, kind),
+        ROUGH.season(_as(ROUGH.start(), kind), RETURNS),
+        COUNTRY.years(_as(COUNTRY.start(), kind), BUYING, LENDING),
     )
     assert all(leaf.dtype == kind for leaf in jax.tree.leaves(states))
 
@@ -753,3 +780,64 @@ def test_an_account_can_have_a_season_of_no_days() -> None:
     none = jnp.zeros((0, 2))
     states = ACCOUNT.season(ACCOUNT.start(1000.0, 2), none, none, jnp.zeros(0, bool))
     assert states.shares.shape == (0, 2)
+
+
+# --- a country ---
+
+
+def test_the_accounts_of_a_country_add_up_to_zero() -> None:
+    states = COUNTRY.years(COUNTRY.start(), BUYING, LENDING)
+    np.testing.assert_allclose(total(states), 0.0, atol=1e-11)
+
+
+def test_a_country_starts_where_wages_and_loans_stand_still() -> None:
+    start = COUNTRY.start()
+    # Y = (g + x)/(1 − (1 − m)(1 − θ)) = 35/0.44
+    np.testing.assert_allclose(COUNTRY.wages(start), 35.0 / 0.44)
+    np.testing.assert_allclose(COUNTRY.jobs(start), 35.0 / 0.44 / 0.04)
+    change = COUNTRY.vector_field(0.0, start)
+    moving = [change.households, change.firms, change.banks]
+    np.testing.assert_allclose(moving, 0.0, atol=1e-12)
+    # what is left over at home is owed abroad: θ Y − g = −(m C − x)
+    np.testing.assert_allclose(change.government, -change.abroad)
+    np.testing.assert_allclose(change.government, 0.3 * 35.0 / 0.44 - 20.0)
+
+
+def test_more_public_buying_raises_wages_by_the_multiplier() -> None:
+    buying = jnp.full(40, 30.0)
+    states = COUNTRY.years(COUNTRY.start(), buying, jnp.full(40, 5.0))
+    np.testing.assert_allclose(COUNTRY.wages(states)[-1], 45.0 / 0.44, rtol=1e-6)
+
+
+def test_the_loans_follow_their_exact_solution() -> None:
+    # from −20, with 5 a year paid out for two years: L τ_B is where they end
+    lending = jnp.array([10.0, 10.0])
+    states = COUNTRY.years(COUNTRY.start(), jnp.full(2, 20.0), lending)
+    exact = -40.0 + 20.0 * np.exp(-np.array([1.0, 2.0]) / 4.0)
+    np.testing.assert_allclose(states.banks, exact, rtol=1e-8)
+
+
+def test_the_payments_of_a_country_against_the_matrix_exponential() -> None:
+    # dF/dt = g + x + (1 − m) H/τ_H − F/τ_F and
+    # dH/dt = (1 − θ) F/τ_F − H/τ_H, about their steady values
+    rates = np.array([[-4.0, 0.8 * 2.0], [0.7 * 4.0, -2.0]])
+    start = COUNTRY.start()
+    first = np.array([8.0, -3.0])
+    state = dataclasses.replace(
+        start, firms=start.firms + first[0], households=start.households + first[1]
+    )
+    end = COUNTRY.integrate(state, 0.0, 1.0, 0.01).ys
+    exact = linalg.expm(rates) @ first
+    found = [end.firms[-1] - start.firms, end.households[-1] - start.households]
+    np.testing.assert_allclose(found, exact, rtol=1e-6)
+
+
+@pytest.mark.parametrize("name", list(_LAND))
+def test_many_countries_are_each_one_alone(name: str) -> None:
+    # as many countries as years, so a mix-up of the two would not raise
+    values = _LAND[name] * np.array([0.8, 0.9, 1.0, 1.1])
+    many = Country(CountryParams(**{**_LAND, name: values}))
+    alone = Country(CountryParams(**{**_LAND, name: values[3]}))
+    found = many.jobs(many.years(many.start(), BUYING, LENDING))
+    one = alone.jobs(alone.years(alone.start(), BUYING, LENDING))
+    np.testing.assert_allclose(found[:, 3], one, rtol=1e-9)

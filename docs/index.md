@@ -45,5 +45,6 @@ These are the new cases in each of eight weeks, for a pool of 300.
 | Follow a body in training, and see what tests can't tell | [Training](guide/training.md) |
 | Stock a bar and staff its counter | [A bar](guide/bar.md) |
 | Keep an account, or follow how rough a market is | [Savings](guide/savings.md) |
+| Follow the money of a whole country | [A country's money](guide/country.md) |
 | Add a system of my own | [Write a new system](guide/new_system.md) |
 | Look up a name | [API reference](xref:api#systemax.core) |

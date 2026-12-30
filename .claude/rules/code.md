@@ -28,6 +28,7 @@ Each foundation brings a rule. Breaking one runs fine on your example and fails 
 | `k * min(x, c)` for a service with a few hands, a ward or a berth | `limited` |
 | `A * exp(-E / (R * T))` for a constant that grows with temperature | `arrhenius` |
 | A right-hand side with the same rate added in one line and taken away in another | `Flow(source, target, rate)`, added with `+` |
+| A loop over hours or years in which a parameter changes | `run_by_unit`, in `_src/core/pieces.py` |
 | `jnp.broadcast_to` on a state so that many people run at once | `spread`, in `_src/core/shapes.py` |
 | A model class with its own `diffeqsolve` | `FlowModel`, `TermModel` or `Model`, and `integrate` / `step` |
 | A check that nothing was lost | `total` |
