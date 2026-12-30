@@ -17,7 +17,7 @@ project:
   title: systemax
   description: >-
     Small models of systems, built from shared rules, in JAX: an epidemic,
-    a drug in the body and a roast in the oven.
+    a drug in the body, a body in training and a roast in the oven.
   github: https://github.com/jejjohnson/systemax
   authors:
     - name: J. Emmanuel Johnson
@@ -38,6 +38,7 @@ project:
         - file: guide/how_it_fits.md
         - file: guide/two_systems.md
         - file: guide/roast.md
+        - file: guide/training.md
         - file: guide/new_system.md
     - title: Project
       children:

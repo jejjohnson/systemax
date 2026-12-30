@@ -24,6 +24,8 @@ from systemax.systems import (
     EpidemicState,
     Roast,
     RoastParams,
+    Training,
+    TrainingParams,
 )
 
 
@@ -42,6 +44,16 @@ ROAST = Roast(
         barrier=5e4,
     )
 )
+
+
+_FITTED = dict(baseline=250.0, gain=0.025, cost=0.05, slow_days=42.0, fast_days=7.0)
+TRAINING = Training(TrainingParams(**_FITTED))
+DIARY = np.array([0.0, 50.0, 0.0, 80.0, 30.0, 0.0, 0.0, 120.0])
+
+
+def _season_powers(params: TrainingParams) -> Array:
+    model = Training(params)
+    return model.power(model.season(model.start(), jnp.asarray(DIARY)))
 
 
 def _levels(params: DrugParams, dose: float = 4.02) -> Array:
@@ -168,10 +180,11 @@ def test_the_pool_only_scales_what_is_seen() -> None:
     [
         (_weekly, EpidemicParams(contact=0.55, recovery=0.4, pool=300.0)),
         (_levels, DrugParams(absorption=1.5, loss=0.08, volume=0.5)),
+        (_season_powers, TrainingParams(**_FITTED)),
         (_probed, RoastParams(0.05, 1.3e-7, 6e-6, 453.15, 1.0, 5e4)),
         (_browned, RoastParams(0.05, 1.3e-7, 6e-6, 453.15, 1.0, 5e4)),
     ],
-    ids=["epidemic", "drug", "roast-centre", "roast-crust"],
+    ids=["epidemic", "drug", "training", "roast-centre", "roast-crust"],
 )
 def test_the_gradient_agrees_with_finite_differences(observe: Any, params: Any) -> None:
     def cost(candidate: Any) -> Array:
@@ -337,3 +350,65 @@ def test_the_surface_reads_a_frozen_parameter() -> None:
     held = Roast(RoastParams(0.05, 1.3e-7, frozen(6e-6), 453.15, 1.0, 5e4))
     state = ROAST.start(278.15)
     np.testing.assert_allclose(held.surface(state), ROAST.surface(state), rtol=1e-12)
+
+
+def test_training_is_the_sum_of_what_each_session_left() -> None:
+    # F_n = k₁ ∑_{i ≤ n} w_i exp(−(n − i)/τ₁), as GeoKnowledge's fitness_fatigue_model
+    states = TRAINING.season(TRAINING.start(), jnp.asarray(DIARY))
+    days = np.arange(len(DIARY))
+    ages = days[:, None] - days
+    fading = np.where(ages >= 0, np.exp(-ages / 42.0), 0.0)
+    recovering = np.where(ages >= 0, np.exp(-ages / 7.0), 0.0)
+    np.testing.assert_allclose(states.fitness, 0.025 * fading @ DIARY, rtol=1e-7)
+    np.testing.assert_allclose(states.fatigue, 0.05 * recovering @ DIARY, rtol=1e-7)
+    np.testing.assert_allclose(states.season_load, np.cumsum(DIARY))
+
+
+def test_a_steady_season_settles_where_a_day_gains_what_it_loses() -> None:
+    # F = k₁ w / (1 − exp(−1/τ₁)), the sum of a geometric series
+    states = TRAINING.season(TRAINING.start(), jnp.full(1000, 60.0))
+    np.testing.assert_allclose(
+        states.fitness[-1], 0.025 * 60.0 / -np.expm1(-1 / 42.0), rtol=1e-6
+    )
+    np.testing.assert_allclose(
+        states.fatigue[-1], 0.05 * 60.0 / -np.expm1(-1 / 7.0), rtol=1e-6
+    )
+
+
+def test_one_session_pays_off_after_six_days_and_most_after_three_weeks() -> None:
+    # p = p₀ where k₁ exp(−t/τ₁) = k₂ exp(−t/τ₂): t = ln(k₂/k₁) τ₁τ₂/(τ₁ − τ₂) = 5.8,
+    # and p is highest at t = ln(k₂τ₁/(k₁τ₂)) τ₁τ₂/(τ₁ − τ₂) = 20.9 days
+    loads = jnp.zeros(60)
+    power = TRAINING.power(TRAINING.season(TRAINING.start(100.0), loads)) - 250.0
+    assert power[4] < 0.0 < power[5]  # five and six days after the session
+    assert int(jnp.argmax(power)) + 1 == 21
+
+
+def test_the_season_can_go_on_from_where_it_stopped() -> None:
+    loads = jnp.asarray(DIARY)
+    whole = TRAINING.season(TRAINING.start(), loads)
+    first = TRAINING.season(TRAINING.start(), loads[:3])
+    halfway = jax.tree.map(lambda leaf: leaf[-1], first)
+    second = TRAINING.season(halfway, loads[3:])
+    np.testing.assert_allclose(TRAINING.power(second), TRAINING.power(whole)[3:])
+
+
+@pytest.mark.parametrize("name", list(_FITTED))
+@pytest.mark.parametrize("shared", [True, False], ids=["one-diary", "own-diaries"])
+def test_a_squad_is_each_person_alone(name: str, shared: bool) -> None:
+    # eight people and eight days: a mix-up of the two axes keeps the shape
+    values = _FITTED[name] * np.linspace(0.8, 1.2, 8)
+    diaries = np.stack([np.roll(DIARY, i) for i in range(8)], axis=1)
+    if shared:
+        diaries = np.repeat(DIARY[:, None], 8, axis=1)
+    squad = Training(TrainingParams(**{**_FITTED, name: values}))
+    found = squad.power(squad.season(squad.start(), DIARY if shared else diaries))
+    for i in (0, 7):
+        alone = Training(TrainingParams(**{**_FITTED, name: values[i]}))
+        own = alone.power(alone.season(alone.start(), diaries[:, i]))
+        np.testing.assert_allclose(found[:, i], own)
+
+
+def test_training_takes_a_diary_of_whole_numbers() -> None:
+    whole = TRAINING.season(TRAINING.start(), DIARY.astype(int))
+    np.testing.assert_allclose(TRAINING.power(whole), _season_powers(TRAINING.params))
