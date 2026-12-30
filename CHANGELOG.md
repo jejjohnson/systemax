@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.3](https://github.com/jejjohnson/systemax/compare/v0.1.2...v0.1.3) (2026-12-30)
+
+
+### Features
+
+* **systems:** add a bar, with a cellar and a queue at the counter ([#19](https://github.com/jejjohnson/systemax/issues/19)) ([088f611](https://github.com/jejjohnson/systemax/commit/088f611d1f90827567e6888ed62cb9dc3c47664c))
+* **systems:** add a body in training ([#17](https://github.com/jejjohnson/systemax/issues/17)) ([42986bf](https://github.com/jejjohnson/systemax/commit/42986bf1c809f577b2ee17919b4a5a730aebfa72))
+* **systems:** add a country's money, five accounts that sum to zero ([#21](https://github.com/jejjohnson/systemax/issues/21)) ([8ae5de0](https://github.com/jejjohnson/systemax/commit/8ae5de0d49c0ffb7655cc0c2a81b50b19eeb6e5a))
+* **systems:** add savings, with an account and the roughness of a market ([#20](https://github.com/jejjohnson/systemax/issues/20)) ([d9d8f06](https://github.com/jejjohnson/systemax/commit/d9d8f06db1bb750cc38f040421b74904b8c8325b))
+
 ## [0.1.2](https://github.com/jejjohnson/systemax/compare/v0.1.1...v0.1.2) (2026-12-29)
 
 
