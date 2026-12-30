@@ -43,5 +43,6 @@ These are the new cases in each of eight weeks, for a pool of 300.
 | Know what the epidemic and the drug are worth | [The two systems](guide/two_systems.md) |
 | Cook a roast, and see where the model stops | [The roast](guide/roast.md) |
 | Follow a body in training, and see what tests can't tell | [Training](guide/training.md) |
+| Stock a bar and staff its counter | [A bar](guide/bar.md) |
 | Add a system of my own | [Write a new system](guide/new_system.md) |
 | Look up a name | [API reference](xref:api#systemax.core) |
